@@ -605,14 +605,14 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   /// If [targetKey] is provided, try it first (used when the caller captured
   /// the intended target before a focus-scope switch overwrote it).
   void focusActiveItem({String? targetKey}) {
-    final node = _resolveFocusNode(targetKey) ?? _mountedFocusNodeFor(_simpleTvNav ? _kMovies : _kHome);
+    final node = _resolveFocusNode(targetKey) ?? _mountedFocusNodeFor(_kHome);
     if (node == null) return;
     _requestFocusAndReveal(node);
   }
 
   /// Focus the Home nav item (Back returning to the home tab).
   void focusHomeItem() {
-    final node = _mountedFocusNodeFor(_simpleTvNav ? _kMovies : _kHome);
+    final node = _mountedFocusNodeFor(_kHome);
     if (node == null) return;
     _requestFocusAndReveal(node);
   }
@@ -644,6 +644,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   /// Returns null if no meaningful selected item exists.
   String? _resolveSelectedFocusKey() {
     if (_simpleTvNav) {
+      if (widget.selectedTab == NavigationTabId.discover) return _kHome;
       if (widget.selectedTab == NavigationTabId.search) return _kSearch;
       if (widget.selectedTab == NavigationTabId.settings) return _kSettings;
       if (widget.selectedTab == NavigationTabId.libraries) {
@@ -710,7 +711,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     required bool hasNowPlaying,
     required bool hasExplore,
   }) {
-    if (_simpleTvNav) return {_kMovies, _kTvShows, _kSearch, _kSettings};
+    if (_simpleTvNav) return {_kHome, _kMovies, _kTvShows, _kSearch, _kSettings};
     return {
       _kHome,
       if (hasNowPlaying) _kNowPlaying,
@@ -793,7 +794,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     required bool hasExplore,
     required bool isCollapsed,
   }) {
-    if (_simpleTvNav) return [_kMovies, _kTvShows, _kSearch, _kSettings];
+    if (_simpleTvNav) return [_kHome, _kMovies, _kTvShows, _kSearch, _kSettings];
     return [
       if (widget.isOfflineMode && widget.onReconnect != null) _kReconnect,
       if (!widget.isOfflineMode) ...[
@@ -1053,6 +1054,16 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                       const SizedBox(height: _itemGap),
                                     ],
                                     if (_simpleTvNav) ...[
+                                      _buildNavItem(
+                                        icon: Symbols.home_rounded,
+                                        selectedIcon: Symbols.home_rounded,
+                                        label: Translations.of(context).common.home,
+                                        isSelected: widget.selectedTab == NavigationTabId.discover,
+                                        onTap: () => widget.onDestinationSelected(NavigationTabId.discover),
+                                        focusNode: _focusTracker.get(_kHome),
+                                        isCollapsed: isCollapsed,
+                                      ),
+                                      const SizedBox(height: _itemGap),
                                       _buildNavItem(
                                         icon: Symbols.movie_rounded,
                                         selectedIcon: Symbols.movie_rounded,
