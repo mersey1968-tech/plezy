@@ -102,7 +102,7 @@ class TvSpotlightScaffold extends StatelessWidget {
           );
     final spotlightTop = (size.height * (multiRowHome ? 0.055 : 0.075)).clamp(64.0 * scale, 120.0 * scale).toDouble();
     final minimumSpotlightBottom = railHeight + (8 * scale);
-    final baseSpotlightBottom = (size.height * (multiRowHome ? 0.66 : 0.48)).clamp(160.0, 820.0).toDouble();
+    final baseSpotlightBottom = (size.height * (multiRowHome ? 0.73 : 0.48)).clamp(160.0, 820.0).toDouble();
     final desiredSpotlightBottom = minimumSpotlightBottom > baseSpotlightBottom
         ? minimumSpotlightBottom
         : baseSpotlightBottom;

@@ -1300,7 +1300,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
           );
           // Home shows a second full shelf whenever the screen and density
           // permit, while retaining the existing locked-row navigation.
-          final homeViewportBudget = MediaQuery.sizeOf(context).height * 0.60;
+          final homeViewportBudget = MediaQuery.sizeOf(context).height * 0.69;
           final twoRows = sectionHeights.length > 1
               ? sectionHeights[0] + sectionHeights[1]
               : singleRowViewportHeight;

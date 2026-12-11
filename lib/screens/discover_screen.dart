@@ -1161,8 +1161,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       loadMoreItems: (hub) => hub.id == 'continue_watching' ? _discover.loadAllContinueWatching : null,
       onNavigateUp: _focusTopActions,
       onNavigateToSidebar: _navigateToSidebar,
-      tallPosterScale: 0.64,
-      widePosterScale: 0.64,
+      tallPosterScale: 0.84,
+      widePosterScale: 0.84,
       multiRowHome: true,
     );
   }
