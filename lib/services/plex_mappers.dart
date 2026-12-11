@@ -772,6 +772,8 @@ class PlexMetadataDto {
   factory PlexMetadataDto.fromJsonWithImages(Map<String, dynamic> json) {
     String? clearLogoUrl;
     String? backgroundSquareUrl;
+    String? episodeSnapshotUrl;
+    final isEpisode = (json['type'] as String?)?.toLowerCase() == 'episode';
     final images = json['Image'] as List?;
     if (images != null) {
       for (final image in images) {
@@ -781,15 +783,17 @@ class PlexMetadataDto {
           if (url == null) continue;
           if (type == 'clearLogo') clearLogoUrl = url;
           if (type == 'backgroundSquare') backgroundSquareUrl = url;
+          if (isEpisode && type == 'snapshot' && url.isNotEmpty) episodeSnapshotUrl ??= url;
         }
       }
     }
-    if (clearLogoUrl == null && backgroundSquareUrl == null) {
+    if (clearLogoUrl == null && backgroundSquareUrl == null && episodeSnapshotUrl == null) {
       return PlexMetadataDto.fromJson(json);
     }
     final enriched = Map<String, dynamic>.from(json);
     if (clearLogoUrl != null) enriched['clearLogo'] = clearLogoUrl;
     if (backgroundSquareUrl != null) enriched['backgroundSquare'] = backgroundSquareUrl;
+    if (episodeSnapshotUrl != null) enriched['thumb'] = episodeSnapshotUrl;
     return PlexMetadataDto.fromJson(enriched);
   }
 

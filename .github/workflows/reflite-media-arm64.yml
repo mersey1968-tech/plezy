@@ -59,6 +59,8 @@ jobs:
         run: python3 scripts/stage_shining_renderer.py
       - name: Resolve pinned dependencies
         run: flutter pub get --enforce-lockfile --no-example
+      - name: Verify episode snapshot mapping
+        run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi
       # Staging APK uses the runner key only. Re-sign locally with the private

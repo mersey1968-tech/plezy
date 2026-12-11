@@ -688,6 +688,22 @@ void main() {
       expect(audio.selected, isTrue);
     });
 
+    test('episode snapshot overrides inherited hub thumb without changing series poster', () {
+      final item = _mediaItemFromJson({
+        'ratingKey': '12345',
+        'type': 'episode',
+        'title': 'Episode',
+        'thumb': '/library/metadata/1/thumb/123',
+        'grandparentThumb': '/library/metadata/1/thumb/123',
+        'Image': [
+          {'type': 'coverPoster', 'url': '/library/metadata/1/thumb/123'},
+          {'type': 'snapshot', 'url': '/library/metadata/12345/thumb/456'},
+        ],
+      }, serverId: ServerId(_serverId));
+      expect(item.thumbPath, '/library/metadata/12345/thumb/456');
+      expect(item.grandparentThumbPath, '/library/metadata/1/thumb/123');
+    });
+
     test('Image array (clearLogo, backgroundSquare) is hoisted onto top-level fields', () {
       final json = {
         'ratingKey': '12345',

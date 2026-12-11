@@ -1652,7 +1652,7 @@ class PlexClient
   /// server's OnDeckWindow preference (unlike /library/onDeck).
   Future<List<PlexMetadataDto>> _getContinueWatching({int? count = 20}) async {
     final continueWatchingHubKey = _providerContinueWatchingHubKey;
-    final queryParameters = <String, dynamic>{'count': ?count, 'includeGuids': 1};
+    final queryParameters = <String, dynamic>{'count': ?count, 'includeGuids': 1, 'includeOptionalElements': 'Image'};
     if (continueWatchingHubKey == null) {
       queryParameters['identifier'] = 'home.continue,home.ondeck';
     }
@@ -1691,7 +1691,45 @@ class PlexClient
       }
       result.add(item);
     }
-    return _backfillMissingLogos(result);
+    // Fetch the episodes' own metadata in one request, rather than relying
+    // on the resume hub's occasionally inherited artwork. Keep the hub's
+    // watch state, order, and other metadata untouched.
+    final withFrames = await _backfillContinueWatchingEpisodeFrames(result);
+    return _backfillMissingLogos(withFrames);
+  }
+
+  Future<List<PlexMetadataDto>> _backfillContinueWatchingEpisodeFrames(List<PlexMetadataDto> items) async {
+    final indices = <String, int>{};
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      if (item.type?.toLowerCase() == 'episode' && item.ratingKey.isNotEmpty) {
+        indices[item.ratingKey] = i;
+      }
+    }
+    if (indices.isEmpty) return items;
+    try {
+      final response = await _getWithFailover(
+        '/library/metadata/${indices.keys.map(Uri.encodeComponent).join(',')}',
+        queryParameters: {'includeOptionalElements': 'Image'},
+        allowEndpointFailover: false,
+        timeout: const Duration(seconds: 3),
+      );
+      final rows = _getMediaContainer(response)?['Metadata'] as List? ?? const [];
+      for (final entry in rows) {
+        if (entry is! Map<String, dynamic>) continue;
+        final episode = PlexMetadataDto.fromJsonWithImages(entry);
+        final index = indices[episode.ratingKey];
+        final frame = episode.thumb;
+        if (index == null || episode.type?.toLowerCase() != 'episode' || frame == null || frame.isEmpty) continue;
+        final original = items[index];
+        if (frame == episode.parentThumb || frame == episode.grandparentThumb ||
+            frame == original.parentThumb || frame == original.grandparentThumb) continue;
+        items[index] = original.copyWith(thumb: frame);
+      }
+    } catch (e, st) {
+      appLogger.d('Failed to resolve continue-watching episode frames', error: e, stackTrace: st);
+    }
+    return items;
   }
 
   /// Some PMS versions (before the ~1.43 hub refresh) omit the show's
