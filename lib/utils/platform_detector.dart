@@ -317,7 +317,9 @@ class PlatformDetector {
   }
 
   static bool supportsExternalPlayers() {
-    return Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+    // Reflite Media on Android is an internal-player-only client. Do not
+    // show external settings or allow a saved external preference to hand off.
+    return Platform.isIOS || Platform.isMacOS || Platform.isLinux || Platform.isWindows;
   }
 
   static bool supportsAudioPassthrough() {

@@ -123,6 +123,14 @@ internal class ExternalPlayerChannel(private val activity: Activity) {
       return
     }
 
+    // Defense in depth: this fork never launches another video application,
+    // even if a stale Dart preference or a caller reaches this channel.
+    if (activity.packageName == "com.rc0.media") {
+      android.util.Log.w("ExternalPlayerChannel", "External video handoff blocked by Reflite Media")
+      result.success(mapOf("launched" to false))
+      return
+    }
+
     val filePath = call.argument<String>("filePath")
     val packageNames = call.argument<List<Any?>>("packages")
       ?.mapNotNull { (it as? String)?.trim()?.takeIf(String::isNotEmpty) }
