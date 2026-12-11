@@ -109,7 +109,7 @@ class TvSpotlightBackground extends StatelessWidget {
                   bgColor.withValues(alpha: 0),
                   bgColor.withValues(alpha: 0.96),
                 ],
-                stops: shallowHome ? const [0.0, 0.20, 0.20, 0.58] : const [0.0, 0.38, 0.38, 1.0],
+                stops: shallowHome ? const [0.0, 0.30, 0.30, 0.76] : const [0.0, 0.38, 0.38, 1.0],
               ),
             ),
             if (media != null && showInfo)
@@ -248,7 +248,7 @@ class TvSpotlightBackground extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final detailStyle = TextStyle(
       color: colors.onSurface.withValues(alpha: 0.90),
-      fontSize: 15 * scale,
+      fontSize: 17 * scale,
       fontWeight: FontWeight.w500,
     );
     final details = <Widget>[];
@@ -462,9 +462,9 @@ class TvSpotlightBackground extends StatelessWidget {
   double _logoHeight(double scale) =>
       (compact ? TvLayoutConstants.compactHeroLogoHeight : TvLayoutConstants.heroLogoHeight) * scale;
 
-  double _titleFontSize(double scale) => (shallowHome ? 34 : compact ? 36 : 54) * scale;
+  double _titleFontSize(double scale) => (shallowHome ? 40 : compact ? 36 : 54) * scale;
 
-  double _metadataFontSize(double scale) => (compact ? 16 : 18) * scale;
+  double _metadataFontSize(double scale) => (shallowHome ? 18 : compact ? 16 : 18) * scale;
 
-  double _summaryFontSize(double scale) => (compact ? 18 : 20) * scale;
+  double _summaryFontSize(double scale) => (shallowHome ? 20 : compact ? 18 : 20) * scale;
 }

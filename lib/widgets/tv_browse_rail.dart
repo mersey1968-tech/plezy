@@ -111,6 +111,7 @@ class TvBrowseRailLayoutMetrics {
 
 class TvBrowseRailLayout {
   static const double compactTallPosterScale = 0.8;
+  static const double homePosterScale = 1.04;
   static const double compactEpisodeThumbnailScale = compactTallPosterScale;
   static const double fullCardFocusScale = FocusTheme.fullCardFocusScale;
 
@@ -137,6 +138,16 @@ class TvBrowseRailLayout {
   static double viewportHeightFor({required int hubCount, required double scale, required double sectionHeight}) {
     final peekHeight = hubCount > 1 ? nextHubPeekHeightForScale(scale) : 0.0;
     return sectionHeight + peekHeight;
+  }
+
+  /// Home prioritizes the spotlight and a full-sized active shelf. The
+  /// second shelf can peek into view, but never reserve empty bottom space.
+  static double homeViewportHeightFor(List<double> sections, double screenHeight, double scale) {
+    if (sections.isEmpty) return 0.0;
+    final total = sections.fold<double>(0, (sum, height) => sum + height);
+    final largest = sections.reduce(math.max);
+    final desired = math.max(largest, screenHeight * 0.50);
+    return math.min(total, desired);
   }
 
   static bool isPersonHub(MediaHub hub) => hub.type == 'person';
@@ -312,12 +323,26 @@ class TvBrowseRailLayout {
     GridSpacing gridSpacing = GridSpacing.tight,
     double tallPosterScale = 1.0,
     double widePosterScale = 1.0,
+    bool multiRowHome = false,
   }) {
     if (hubs.isEmpty) return 0;
 
     final scale = scaleForSize(size);
     final availableWidth = size.width - horizontalInsetForScale(scale);
     if (availableWidth <= 0) return 0;
+    if (multiRowHome) {
+      final sections = [
+        for (final hub in hubs)
+          hubSectionHeightFor(scale: scale, activeRailHeight: metricsForHub(
+            hub: hub, availableWidth: availableWidth, density: density,
+            episodePosterMode: episodePosterModeForHub?.call(hub) ?? episodePosterMode,
+            scale: scale, fullCardLayout: fullCardLayout, gridSpacing: gridSpacing,
+            tallPosterScale: tallPosterScale,
+            widePosterScale: widePosterScaleForHub?.call(hub) ?? widePosterScale,
+          ).height),
+      ];
+      return railTopPaddingForScale(scale) + homeViewportHeightFor(sections, size.height, scale) + railBottomPaddingForScale(scale);
+    }
 
     final railHeight = maxActiveRailHeight(
       hubs: hubs,
@@ -1298,14 +1323,8 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
             scale: scale,
             sectionHeight: viewportSectionHeight,
           );
-          // Home shows a second full shelf whenever the screen and density
-          // permit, while retaining the existing locked-row navigation.
-          final homeViewportBudget = MediaQuery.sizeOf(context).height * 0.69;
-          final twoRows = sectionHeights.length > 1
-              ? sectionHeights[0] + sectionHeights[1]
-              : singleRowViewportHeight;
           final viewportHeight = widget.multiRowHome
-              ? math.min(nextOffset, math.max(singleRowViewportHeight, math.min(twoRows, homeViewportBudget)))
+              ? TvBrowseRailLayout.homeViewportHeightFor(sectionHeights, MediaQuery.sizeOf(context).height, scale)
               : singleRowViewportHeight;
           // Do not artificially scroll the final home shelf to the top of
           // a two-row viewport. Keep the previous shelf visible above it.
