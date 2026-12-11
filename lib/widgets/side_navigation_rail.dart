@@ -14,6 +14,7 @@ import '../focus/focus_memory_tracker.dart';
 import '../focus/input_mode_tracker.dart';
 import '../media/media_item.dart';
 import '../media/media_library.dart';
+import '../media/media_kind.dart';
 import '../mixins/mounted_set_state_mixin.dart';
 import '../navigation/navigation_tabs.dart';
 import '../providers/catalog_sources_provider.dart';
@@ -467,6 +468,27 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   }
 
   static const _kHome = 'home';
+  static const _kMovies = 'directMovies';
+  static const _kTvShows = 'directTvShows';
+
+  bool get _simpleTvNav => PlatformDetector.isTV() && !widget.isOfflineMode;
+
+  MediaLibrary? _directLibrary(MediaKind kind) {
+    final hidden = context.read<HiddenLibrariesProvider>().hiddenLibraryKeys;
+    for (final lib in context.read<LibrariesProvider>().libraries) {
+      if (lib.kind == kind && !hidden.contains(lib.globalKey)) return lib;
+    }
+    return null;
+  }
+
+  void _openDirectLibrary(MediaKind kind) {
+    final lib = _directLibrary(kind);
+    if (lib != null) {
+      widget.onLibrarySelected(lib.globalKey);
+    } else {
+      widget.onDestinationSelected(NavigationTabId.libraries);
+    }
+  }
   static const _kExplore = 'explore';
   static const _kNowPlaying = 'nowPlaying';
   static const _kLibraries = 'libraries';
@@ -583,14 +605,14 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   /// If [targetKey] is provided, try it first (used when the caller captured
   /// the intended target before a focus-scope switch overwrote it).
   void focusActiveItem({String? targetKey}) {
-    final node = _resolveFocusNode(targetKey) ?? _mountedFocusNodeFor(_kHome);
+    final node = _resolveFocusNode(targetKey) ?? _mountedFocusNodeFor(_simpleTvNav ? _kMovies : _kHome);
     if (node == null) return;
     _requestFocusAndReveal(node);
   }
 
   /// Focus the Home nav item (Back returning to the home tab).
   void focusHomeItem() {
-    final node = _mountedFocusNodeFor(_kHome);
+    final node = _mountedFocusNodeFor(_simpleTvNav ? _kMovies : _kHome);
     if (node == null) return;
     _requestFocusAndReveal(node);
   }
@@ -621,6 +643,16 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
   /// Derive a focus key from the current selection state (tab + library).
   /// Returns null if no meaningful selected item exists.
   String? _resolveSelectedFocusKey() {
+    if (_simpleTvNav) {
+      if (widget.selectedTab == NavigationTabId.search) return _kSearch;
+      if (widget.selectedTab == NavigationTabId.settings) return _kSettings;
+      if (widget.selectedTab == NavigationTabId.libraries) {
+        for (final lib in context.read<LibrariesProvider>().libraries) {
+          if (lib.globalKey == widget.selectedLibraryKey && lib.kind == MediaKind.show) return _kTvShows;
+        }
+      }
+      return _kMovies;
+    }
     switch (widget.selectedTab) {
       case NavigationTabId.discover:
         return _kHome;
@@ -678,6 +710,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     required bool hasNowPlaying,
     required bool hasExplore,
   }) {
+    if (_simpleTvNav) return {_kMovies, _kTvShows, _kSearch, _kSettings};
     return {
       _kHome,
       if (hasNowPlaying) _kNowPlaying,
@@ -760,6 +793,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
     required bool hasExplore,
     required bool isCollapsed,
   }) {
+    if (_simpleTvNav) return [_kMovies, _kTvShows, _kSearch, _kSettings];
     return [
       if (widget.isOfflineMode && widget.onReconnect != null) _kReconnect,
       if (!widget.isOfflineMode) ...[
@@ -1018,7 +1052,38 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                       _buildReconnectItem(isCollapsed: isCollapsed),
                                       const SizedBox(height: _itemGap),
                                     ],
-                                    if (!widget.isOfflineMode) ...[
+                                    if (_simpleTvNav) ...[
+                                      _buildNavItem(
+                                        icon: Symbols.movie_rounded,
+                                        selectedIcon: Symbols.movie_rounded,
+                                        label: 'Movies',
+                                        isSelected: widget.selectedTab == NavigationTabId.libraries && _resolveSelectedFocusKey() == _kMovies,
+                                        onTap: () => _openDirectLibrary(MediaKind.movie),
+                                        focusNode: _focusTracker.get(_kMovies),
+                                        isCollapsed: isCollapsed,
+                                      ),
+                                      const SizedBox(height: _itemGap),
+                                      _buildNavItem(
+                                        icon: Symbols.tv_rounded,
+                                        selectedIcon: Symbols.tv_rounded,
+                                        label: 'TV',
+                                        isSelected: widget.selectedTab == NavigationTabId.libraries && _resolveSelectedFocusKey() == _kTvShows,
+                                        onTap: () => _openDirectLibrary(MediaKind.show),
+                                        focusNode: _focusTracker.get(_kTvShows),
+                                        isCollapsed: isCollapsed,
+                                      ),
+                                      const SizedBox(height: _itemGap),
+                                      _buildNavItem(
+                                        icon: Symbols.search_rounded,
+                                        selectedIcon: Symbols.search_rounded,
+                                        label: Translations.of(context).common.search,
+                                        isSelected: widget.selectedTab == NavigationTabId.search,
+                                        onTap: () => widget.onDestinationSelected(NavigationTabId.search),
+                                        focusNode: _focusTracker.get(_kSearch),
+                                        isCollapsed: isCollapsed,
+                                      ),
+                                      const SizedBox(height: _itemGap),
+                                    ] else if (!widget.isOfflineMode) ...[
                                       _buildNavItem(
                                         icon: Symbols.home_rounded,
                                         selectedIcon: Symbols.home_rounded,
@@ -1079,7 +1144,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                     ],
                                     // Downloads (hidden on Apple TV — no user
                                     // file storage)
-                                    if (_showDownloads) ...[
+                                    if (!_simpleTvNav && _showDownloads) ...[
                                       _buildNavItem(
                                         icon: Symbols.download_rounded,
                                         selectedIcon: Symbols.download_rounded,
@@ -1104,7 +1169,7 @@ class SideNavigationRailState extends State<SideNavigationRail> with MountedSetS
                                 ),
                               ),
                             ),
-                            if (_showFullscreenToggle)
+                            if (!_simpleTvNav && _showFullscreenToggle)
                               AnimatedPadding(
                                 padding: .fromLTRB(horizontalPadding, 0, horizontalPadding, 12),
                                 duration: expandDuration,
