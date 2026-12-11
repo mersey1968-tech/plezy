@@ -140,14 +140,11 @@ class TvBrowseRailLayout {
     return sectionHeight + peekHeight;
   }
 
-  /// Home prioritizes the spotlight and a full-sized active shelf. The
-  /// second shelf can peek into view, but never reserve empty bottom space.
+  /// A complete shelf per page. All home shelves share the tallest
+  /// section's extent; shorter shelves are bottom-aligned within the page.
   static double homeViewportHeightFor(List<double> sections, double screenHeight, double scale) {
     if (sections.isEmpty) return 0.0;
-    final total = sections.fold<double>(0, (sum, height) => sum + height);
-    final largest = sections.reduce(math.max);
-    final desired = math.max(largest, screenHeight * 0.50);
-    return math.min(total, desired);
+    return sections.reduce(math.max);
   }
 
   static bool isPersonHub(MediaHub hub) => hub.type == 'person';
@@ -1307,10 +1304,16 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                 hasLeading: _hasLeadingFor(widget.hubs[i]),
               ),
           ];
-          final sectionHeights = [
+          final naturalSectionHeights = [
             for (final metrics in metricsByHub)
               TvBrowseRailLayout.hubSectionHeightFor(scale: scale, activeRailHeight: metrics.height),
           ];
+          final homePageHeight = widget.multiRowHome
+              ? TvBrowseRailLayout.homeViewportHeightFor(naturalSectionHeights, MediaQuery.sizeOf(context).height, scale)
+              : 0.0;
+          final sectionHeights = widget.multiRowHome
+              ? List<double>.filled(naturalSectionHeights.length, homePageHeight)
+              : naturalSectionHeights;
           final offsets = <double>[];
           var nextOffset = 0.0;
           for (final height in sectionHeights) {
@@ -1483,6 +1486,9 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
             child: Column(
               crossAxisAlignment: .stretch,
               children: [
+                if (widget.multiRowHome)
+                  SizedBox(height: math.max(0.0, sectionHeight -
+                    TvBrowseRailLayout.hubSectionHeightFor(scale: scale, activeRailHeight: metrics.height))),
                 ListenableSelector<bool>(
                   listenable: _focusModel,
                   selector: isActiveHub,
@@ -1624,6 +1630,11 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                   ],
                 ),
               ),
+              if (widget.multiRowHome && widget.hubs.length > 1) ...[
+                Text('${hubIndex + 1} / ${widget.hubs.length}',
+                  style: TextStyle(color: titleColor, fontSize: 13 * scale)),
+                SizedBox(width: 18 * scale),
+              ],
               if (_trailingFor(hub) == TvRailTrailing.viewAll) ...[
                 SizedBox(width: 8 * scale),
                 AppIcon(Symbols.chevron_right_rounded, fill: 1, size: 20 * scale, color: iconColor),

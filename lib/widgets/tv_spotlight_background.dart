@@ -79,7 +79,9 @@ class TvSpotlightBackground extends StatelessWidget {
     return SettingValueBuilder<bool>(
       pref: SettingsService.tvCornerSpotlightBackdrop,
       builder: (context, cornerBackdrop, _) {
-        final backdropSize = cornerBackdrop ? Size(size.width * 0.68, size.height * 0.72) : size;
+        final backdropSize = shallowHome
+            ? Size(size.width * 0.64, size.height * 0.68)
+            : cornerBackdrop ? Size(size.width * 0.68, size.height * 0.72) : size;
         final backdrop = CyclingMediaBackdrop(
           mediaKey: media?.globalKey,
           imagePaths: shallowHome
@@ -100,7 +102,7 @@ class TvSpotlightBackground extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             RepaintBoundary(
-              child: cornerBackdrop ? _buildCornerBackdrop(backdropSize, backdrop) : (shallowHome ? backdrop : blurArtwork(backdrop)),
+              child: (shallowHome || cornerBackdrop) ? _buildCornerBackdrop(backdropSize, backdrop) : blurArtwork(backdrop),
             ),
             _buildHorizontalScrim(bgColor),
             RasterizedGradient(
@@ -121,7 +123,7 @@ class TvSpotlightBackground extends StatelessWidget {
             if (media != null && showInfo)
               Positioned(
                 left: contentLeft ?? TvLayoutConstants.horizontalInset,
-                right: MediaQuery.sizeOf(context).width * (shallowHome ? 0.28 : 0.43),
+                right: MediaQuery.sizeOf(context).width * 0.43,
                 top: contentTop,
                 bottom: contentBottom,
                 // The info block still cross-fades via AnimatedSwitcher, but its
@@ -197,8 +199,10 @@ class TvSpotlightBackground extends StatelessWidget {
       gradient: LinearGradient(
         begin: Alignment.centerLeft,
         end: Alignment.centerRight,
-        colors: [bgColor.withValues(alpha: 0.86), bgColor.withValues(alpha: 0.32), bgColor.withValues(alpha: 0)],
-        stops: const [0.0, 0.56, 1.0],
+        colors: shallowHome
+            ? [bgColor.withValues(alpha: 0.99), bgColor.withValues(alpha: 0.91), bgColor.withValues(alpha: 0)]
+            : [bgColor.withValues(alpha: 0.86), bgColor.withValues(alpha: 0.32), bgColor.withValues(alpha: 0)],
+        stops: shallowHome ? const [0.0, 0.38, 0.85] : const [0.0, 0.56, 1.0],
       ),
     );
   }
