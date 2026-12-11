@@ -111,7 +111,7 @@ class TvBrowseRailLayoutMetrics {
 
 class TvBrowseRailLayout {
   static const double compactTallPosterScale = 0.8;
-  static const double homePosterScale = 0.94;
+  static const double homePosterScale = 1.00;
 
   static EpisodePosterMode homePosterModeForHub(MediaHub hub, EpisodePosterMode fallback) =>
       hub.isContinueWatchingHub ? fallback : EpisodePosterMode.seriesPoster;
