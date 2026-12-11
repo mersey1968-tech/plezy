@@ -8,6 +8,7 @@ import '../media/catalog_item_ref.dart';
 import '../media/media_hub.dart';
 import '../media/media_file_info.dart';
 import '../media/media_item.dart';
+import '../media/media_item_types.dart';
 import '../media/media_server_client.dart';
 import '../models/catalog/catalog_item.dart';
 import '../navigation/main_screen_scope.dart';
