@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../i18n/strings.g.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
+import '../media/media_stream.dart';
 import '../media/media_server_client.dart';
 import '../services/device_performance.dart';
 import '../utils/content_utils.dart';
@@ -93,7 +94,7 @@ class TvSpotlightBackground extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             RepaintBoundary(
-              child: cornerBackdrop ? _buildCornerBackdrop(backdropSize, backdrop) : blurArtwork(backdrop),
+              child: cornerBackdrop ? _buildCornerBackdrop(backdropSize, backdrop) : (shallowHome ? backdrop : blurArtwork(backdrop)),
             ),
             _buildHorizontalScrim(bgColor),
             RasterizedGradient(
@@ -114,7 +115,7 @@ class TvSpotlightBackground extends StatelessWidget {
             if (media != null && showInfo)
               Positioned(
                 left: contentLeft ?? TvLayoutConstants.horizontalInset,
-                right: MediaQuery.sizeOf(context).width * 0.43,
+                right: MediaQuery.sizeOf(context).width * (shallowHome ? 0.28 : 0.43),
                 top: contentTop,
                 bottom: contentBottom,
                 // The info block still cross-fades via AnimatedSwitcher, but its
@@ -210,11 +211,12 @@ class TvSpotlightBackground extends StatelessWidget {
         if (shallowHome) _buildTitle(context, title) else _buildLogoOrTitle(context, media, title, width),
         SizedBox(height: _sectionGap(scale)),
         _buildMetadataLine(context, media),
+        if (shallowHome) ..._buildHomeDetails(context, media),
         if (summary != null && summary.isNotEmpty) ...[
           SizedBox(height: _sectionGap(scale)),
           Text(
             summary,
-            maxLines: shallowHome ? 2 : compact ? 3 : 4,
+            maxLines: shallowHome ? 3 : compact ? 3 : 4,
             overflow: .ellipsis,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               color: colorScheme.onSurface.withValues(alpha: 0.78),
@@ -222,7 +224,7 @@ class TvSpotlightBackground extends StatelessWidget {
               height: compact ? 1.34 : 1.45,
             ),
           ),
-        ] else if (shouldHideSpoiler && media.isEpisode) ...[
+        ] else if (!shallowHome && shouldHideSpoiler && media.isEpisode) ...[
           SizedBox(height: _sectionGap(scale)),
           Text(
             media.title ?? '',
@@ -237,6 +239,75 @@ class TvSpotlightBackground extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// Use the metadata already carried by home hubs: no request on every
+  /// remote keypress, and no assumption about a version that has not been picked.
+  List<Widget> _buildHomeDetails(BuildContext context, MediaItem media) {
+    final scale = _scale(context);
+    final colors = Theme.of(context).colorScheme;
+    final detailStyle = TextStyle(
+      color: colors.onSurface.withValues(alpha: 0.90),
+      fontSize: 15 * scale,
+      fontWeight: FontWeight.w500,
+    );
+    final details = <Widget>[];
+    void addLine(String text) {
+      if (text.trim().isEmpty) return;
+      details.add(SizedBox(height: 4 * scale));
+      details.add(Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: detailStyle));
+    }
+
+    if (media.isEpisode) addLine(media.title ?? '');
+    final duration = media.durationMs ?? 0;
+    final offset = media.viewOffsetMs ?? 0;
+    if (duration > 0 && offset > 0 && offset < duration) {
+      final progress = offset / duration;
+      final remainingMinutes = ((duration - offset) / 60000).ceil();
+      details.add(SizedBox(height: 5 * scale));
+      details.add(Row(
+        children: [
+          SizedBox(
+            width: 112 * scale,
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 3 * scale,
+              color: colors.primary,
+              backgroundColor: colors.onSurface.withValues(alpha: 0.20),
+            ),
+          ),
+          SizedBox(width: 9 * scale),
+          Flexible(child: Text('${(progress * 100).round()}% watched  ·  $remainingMinutes min remaining',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: detailStyle)),
+        ],
+      ));
+    }
+    final facts = <String>[];
+    final versions = media.mediaVersions;
+    if (versions != null && versions.length == 1) {
+      final version = versions.single;
+      final streams = version.parts.expand((part) => part.streams).toList();
+      final video = streams.where((stream) => stream.kind == MediaStreamKind.video);
+      final audio = streams.where((stream) => stream.kind == MediaStreamKind.audio).toList();
+      facts.add(version.displayLabel);
+      if (video.any((stream) => stream.dolbyVision)) {
+        facts.add('Dolby Vision');
+      } else if (video.any((stream) => stream.hdr)) {
+        facts.add('HDR');
+      }
+      if (audio.isNotEmpty) {
+        final track = audio.firstWhere((stream) => stream.selected,
+          orElse: () => audio.firstWhere((stream) => stream.isDefault, orElse: () => audio.first));
+        final codec = track.codec;
+        if (codec != null && codec.isNotEmpty) facts.add(codec.toUpperCase());
+      }
+    } else if (versions != null && versions.length > 1) {
+      facts.add('${versions.length} versions');
+    }
+    final genres = media.genres;
+    if (genres != null && genres.isNotEmpty) facts.addAll(genres.take(2));
+    if (facts.isNotEmpty) addLine(facts.join('  ·  '));
+    return details;
   }
 
   /// The logo is contained within its slot; the title fallback gets
@@ -391,7 +462,7 @@ class TvSpotlightBackground extends StatelessWidget {
   double _logoHeight(double scale) =>
       (compact ? TvLayoutConstants.compactHeroLogoHeight : TvLayoutConstants.heroLogoHeight) * scale;
 
-  double _titleFontSize(double scale) => (shallowHome ? 30 : compact ? 36 : 54) * scale;
+  double _titleFontSize(double scale) => (shallowHome ? 34 : compact ? 36 : 54) * scale;
 
   double _metadataFontSize(double scale) => (compact ? 16 : 18) * scale;
 
