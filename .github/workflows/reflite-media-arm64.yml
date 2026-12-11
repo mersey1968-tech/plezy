@@ -1,7 +1,7 @@
 name: Reflite Media ARM64 staging build
 on:
   push:
-    branches: [reflite-media-center]
+    branches: [reflite-larger-gui-refined]
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,7 +41,20 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           dirname "$SDKMANAGER" >> "$GITHUB_PATH"
-          "$SDKMANAGER" --install "ndk;27.2.12479018"
+          for version in 27.2.12479018 28.2.13676358; do
+            if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+              continue
+            fi
+            for attempt in 1 2 3; do
+              rm -rf "$SDK/ndk/$version"
+              if "$SDKMANAGER" --install "ndk;$version" && test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+                break
+              fi
+              if test "$attempt" = 3; then exit 1; fi
+              rm -rf "$SDK/.temp"
+              sleep 5
+            done
+          done
       - name: Reconstruct exact Shining renderer and stage Android sources
         run: python3 scripts/stage_shining_renderer.py
       - name: Resolve pinned dependencies

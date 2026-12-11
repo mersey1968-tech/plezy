@@ -111,7 +111,10 @@ class TvBrowseRailLayoutMetrics {
 
 class TvBrowseRailLayout {
   static const double compactTallPosterScale = 0.8;
-  static const double homePosterScale = 1.04;
+  static const double homePosterScale = 0.94;
+
+  static EpisodePosterMode homePosterModeForHub(MediaHub hub, EpisodePosterMode fallback) =>
+      hub.isContinueWatchingHub ? fallback : EpisodePosterMode.seriesPoster;
   static const double compactEpisodeThumbnailScale = compactTallPosterScale;
   static const double fullCardFocusScale = FocusTheme.fullCardFocusScale;
 
@@ -146,7 +149,7 @@ class TvBrowseRailLayout {
     if (sections.isEmpty) return 0.0;
     final total = sections.fold<double>(0, (sum, height) => sum + height);
     final largest = sections.reduce(math.max);
-    final desired = math.max(largest, screenHeight * 0.50);
+    final desired = math.max(largest, screenHeight * 0.43);
     return math.min(total, desired);
   }
 
@@ -335,7 +338,7 @@ class TvBrowseRailLayout {
         for (final hub in hubs)
           hubSectionHeightFor(scale: scale, activeRailHeight: metricsForHub(
             hub: hub, availableWidth: availableWidth, density: density,
-            episodePosterMode: episodePosterModeForHub?.call(hub) ?? episodePosterMode,
+            episodePosterMode: episodePosterModeForHub?.call(hub) ?? homePosterModeForHub(hub, episodePosterMode),
             scale: scale, fullCardLayout: fullCardLayout, gridSpacing: gridSpacing,
             tallPosterScale: tallPosterScale,
             widePosterScale: widePosterScaleForHub?.call(hub) ?? widePosterScale,
@@ -1282,7 +1285,8 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
           final episodePosterMode = svc.read(SettingsService.episodePosterMode);
           final fullCardLayout = svc.read(SettingsService.tvFullCardLayout);
           final gridSpacing = svc.read(SettingsService.gridSpacing);
-          final modes = [for (final hub in widget.hubs) widget.episodePosterModeForHub?.call(hub) ?? episodePosterMode];
+          final modes = [for (final hub in widget.hubs) widget.episodePosterModeForHub?.call(hub) ??
+            (widget.multiRowHome ? TvBrowseRailLayout.homePosterModeForHub(hub, episodePosterMode) : episodePosterMode)];
           final wideScales = [
             for (final hub in widget.hubs) widget.widePosterScaleForHub?.call(hub) ?? widget.widePosterScale,
           ];
