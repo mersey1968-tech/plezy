@@ -30,6 +30,18 @@ jobs:
           ref: ee34e2e963773ca3408dad198279365f968fd69b
           path: shining-source
           persist-credentials: false
+      - name: Locate Android SDK and install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          echo "$SDK" >> /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          "$SDKMANAGER" --install "ndk;27.2.12479018"
       - name: Reconstruct exact Shining renderer and stage Android sources
         run: python3 scripts/stage_shining_renderer.py
       - name: Resolve pinned dependencies
