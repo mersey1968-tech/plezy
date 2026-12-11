@@ -467,6 +467,17 @@ class _AutoPipPref extends Pref<bool> {
   Future<void> writeTo(BaseSharedPreferencesService svc, bool value) => svc.writeBool(key, value);
 }
 
+// Reflite Media is a personal-library client, not an external catalog browser.
+class _DisabledExplorePref extends Pref<bool> {
+  const _DisabledExplorePref() : super('show_explore_tab');
+  @override
+  bool get resolvedDefault => false;
+  @override
+  bool readFrom(BaseSharedPreferencesService svc) => false;
+  @override
+  Future<void> writeTo(BaseSharedPreferencesService svc, bool value) => svc.writeBool(key, false);
+}
+
 class _UseExternalPlayerPref extends Pref<bool> {
   const _UseExternalPlayerPref() : super('use_external_player');
   @override
@@ -875,7 +886,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// Whether the Explore tab (Plex Discover / tracker catalog rows) is shown
   /// at all. UI-only: catalog sources stay connected so watchlist surfaces
   /// keep working while the tab is hidden.
-  static const showExploreTab = BoolPref('show_explore_tab', defaultValue: true);
+  static const showExploreTab = _DisabledExplorePref();
   static const alwaysKeepSidebarOpen = BoolPref('always_keep_sidebar_open');
 
   /// Sidebar Libraries section expansion. Persisted so a collapsed section
