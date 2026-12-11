@@ -211,7 +211,9 @@ class TvBrowseRailLayout {
     final scaledWidth = baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
     final homeCount = useWideLayout ? 4 : 6;
     final homeFit = math.max(1.0, (availableWidth - railEdgePadding * 2 - itemGap * (homeCount - 1)) / homeCount);
-    final cardWidth = fitHomeCards ? math.min(scaledWidth, homeFit) : scaledWidth;
+    final cardWidth = fitHomeCards
+        ? math.min(scaledWidth, homeFit) * (hub.isContinueWatchingHub ? 0.82 : 1.0)
+        : scaledWidth;
     final posterWidth = fullCardLayout ? cardWidth : cardWidth - (6 * scale);
     final posterHeight = (isPersonHub || isSquareHub)
         ? posterWidth
