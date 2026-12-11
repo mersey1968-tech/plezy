@@ -32,6 +32,7 @@ import '../mixins/refreshable.dart';
 import '../widgets/overlay_sheet.dart';
 import '../mixins/tab_visibility_aware.dart';
 import '../navigation/navigation_tabs.dart';
+import '../media/media_kind.dart';
 import '../navigation/profile_navigation_scope.dart';
 import '../navigation/settings_shortcut.dart';
 import '../profiles/active_profile_binder.dart';
@@ -1458,7 +1459,25 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
+  bool get _cinematicHomeActive => PlatformDetector.isTV() && _currentTab == NavigationTabId.discover;
+
+  void _openHomeLibrary(MediaKind kind) {
+    final libraries = context.read<LibrariesProvider>().libraries;
+    final hidden = context.read<HiddenLibrariesProvider>().hiddenLibraryKeys;
+    for (final lib in libraries) {
+      if (lib.kind == kind && !hidden.contains(lib.globalKey)) { _selectLibrary(lib.globalKey); _focusContent(restorePreviousFocus: false); return; }
+    }
+    _selectTab(NavigationTabId.libraries);
+    _focusContent(restorePreviousFocus: false);
+  }
+
   void _focusSidebar() {
+    if (_cinematicHomeActive) {
+      for (final node in _contentFocusScope.traversalDescendants) {
+        if (node.debugLabel == 'cinematic_home_nav') { node.requestFocus(); return; }
+      }
+      return;
+    }
     // Capture target before requestFocus() auto-focuses a sidebar descendant
     // and overwrites lastFocusedKey (e.g. to the Libraries toggle button).
     final targetKey = _sideNavKey.currentState?.lastFocusedKey;
@@ -1627,6 +1646,9 @@ class _MainScreenState extends State<MainScreen>
       return KeyEventResult.handled;
     }
 
+    if (_cinematicHomeActive && FocusManager.instance.primaryFocus?.debugLabel == 'cinematic_home_nav') {
+      return _handleMainBackKeyAction(event);
+    }
     if (!_isSidebarFocused) {
       // Content focused → move to sidebar
       return handleBackKeyAction(event, _focusSidebar);
@@ -2092,8 +2114,9 @@ class _MainScreenState extends State<MainScreen>
       return SettingValueBuilder<bool>(
         pref: SettingsService.alwaysKeepSidebarOpen,
         builder: (context, alwaysExpanded, _) {
-          final targetContentOffset = _sideNavigationWidth(context, alwaysExpanded: alwaysExpanded);
-          final reservedContentOffset = alwaysExpanded
+          final cinematicHome = _cinematicHomeActive;
+          final targetContentOffset = cinematicHome ? 0.0 : _sideNavigationWidth(context, alwaysExpanded: alwaysExpanded);
+          final reservedContentOffset = cinematicHome ? 0.0 : alwaysExpanded
               ? SideNavigationRailState.expandedWidth
               : SideNavigationRailState.collapsedWidthForContext(context);
 
@@ -2141,6 +2164,9 @@ class _MainScreenState extends State<MainScreen>
                     viewportWidth: viewportWidth,
                     selectLibrary: _selectLibrary,
                     openSettings: _openSettings,
+                    openMovies: () => _openHomeLibrary(MediaKind.movie),
+                    openShows: () => _openHomeLibrary(MediaKind.show),
+                    openSearch: () { _selectTab(NavigationTabId.search); _focusContent(restorePreviousFocus: false); },
                     child: SideNavigationScope(
                       child: Stack(
                         clipBehavior: Clip.hardEdge,
@@ -2185,7 +2211,7 @@ class _MainScreenState extends State<MainScreen>
                               ),
                             ),
                           ),
-                          Positioned(
+                          if (!cinematicHome) Positioned(
                             top: 0,
                             bottom: 0,
                             left: 0,

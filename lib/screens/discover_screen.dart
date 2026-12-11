@@ -45,6 +45,7 @@ import '../services/settings_service.dart';
 import '../widgets/settings_builder.dart';
 import '../widgets/fitting_title_text.dart';
 import '../widgets/tv_browse_rail.dart';
+import '../widgets/cinematic_home.dart';
 import '../widgets/tv_spotlight_scaffold.dart';
 import '../mixins/refreshable.dart';
 import '../mixins/tab_visibility_aware.dart';
@@ -123,6 +124,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   final Map<String, GlobalKey<HubSectionState>> _hubKeysByIdentity = {};
   List<GlobalKey<HubSectionState>> _orderedHubKeys = const [];
   final _tvBrowseRailKey = GlobalKey<TvBrowseRailState>();
+  final _cinematicHomeKey = GlobalKey<CinematicHomeState>();
   final _hubFocusMemory = HubFocusMemory();
 
   late FocusNode _heroFocusNode;
@@ -232,6 +234,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   void _focusTopActions() {
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    if (PlatformDetector.isTV()) { _cinematicHomeKey.currentState?.focusNavigation(); return; }
     final actionBar = _actionBarKey.currentState;
     if (actionBar != null) {
       actionBar.requestFocusOnFirst();
@@ -290,9 +293,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _pendingTvBrowseRailFocusIsInitial = initial;
     _railClaimFocusOrigin = FocusManager.instance.primaryFocus;
     if (immediate && _tvBrowseHubs.isNotEmpty) {
-      final rail = _tvBrowseRailKey.currentState;
-      if (rail != null) {
-        _claimTvBrowseRail(rail);
+      final home = _cinematicHomeKey.currentState;
+      if (home != null) {
+        _pendingTvBrowseRailFocus = false;
+        home.requestFocus();
         return;
       }
     }
@@ -303,13 +307,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         _pendingTvBrowseRailFocus = false;
         return;
       }
-      if (_tvBrowseHubs.isEmpty) {
-        _parkRailClaim();
-        return;
-      }
-      final rail = _tvBrowseRailKey.currentState;
-      if (rail == null) return;
-      _claimTvBrowseRail(rail);
+      final home = _cinematicHomeKey.currentState;
+      if (home == null) return;
+      _pendingTvBrowseRailFocus = false;
+      home.requestFocus();
     });
   }
 
@@ -1010,7 +1011,22 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final showHeroSection = svc.read(SettingsService.showHeroSection);
 
     if (PlatformDetector.isTV()) {
-      return _buildTvContent(context);
+      final scope = MainScreenFocusScope.of(context, listen: false);
+      return CinematicHome(
+        key: _cinematicHomeKey,
+        hubs: _tvBrowseHubs,
+        clientFor: _getMediaClientForItem,
+        onOpen: (item, direct) { unawaited(navigateToMediaItem(context, item, playDirectly: direct, onRefresh: _discover.updateItem)); },
+        onPlay: (item) { navigateToVideoPlayer(context, metadata: item); },
+        onMovies: () => scope?.openMovies?.call(),
+        onShows: () => scope?.openShows?.call(),
+        onSearch: () => scope?.openSearch?.call(),
+        onSettings: () => scope?.openSettings?.call(),
+        onRefresh: manualRefresh,
+        loading: _isLoading || _areHubsLoading,
+        error: _errorMessage,
+        hideSpoilers: svc.read(SettingsService.hideSpoilers),
+      );
     }
 
     final showServerNameOnHubs = svc.read(SettingsService.showServerNameOnHubs);
