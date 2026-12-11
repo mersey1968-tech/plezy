@@ -7,6 +7,8 @@ import '../i18n/strings.g.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
 import '../media/media_stream.dart';
+import '../media/media_file_info.dart' show MediaFileInfo;
+import '../utils/codec_utils.dart';
 import '../media/media_server_client.dart';
 import '../services/device_performance.dart';
 import '../utils/content_utils.dart';
@@ -32,6 +34,8 @@ class TvSpotlightBackground extends StatelessWidget {
   final double? contentLeft;
   final bool compact;
   final bool shallowHome;
+  final MediaItem? homeMetadata;
+  final MediaFileInfo? homeFileInfo;
   final bool showInfo;
   final String? Function(String? artworkPath)? localArtworkPathResolver;
   final bool allowNetwork;
@@ -49,6 +53,8 @@ class TvSpotlightBackground extends StatelessWidget {
     this.contentLeft,
     this.compact = false,
     this.shallowHome = false,
+    this.homeMetadata,
+    this.homeFileInfo,
     this.showInfo = true,
     this.localArtworkPathResolver,
     this.allowNetwork = true,
@@ -201,7 +207,7 @@ class TvSpotlightBackground extends StatelessWidget {
     final scale = _scale(context);
     final colorScheme = Theme.of(context).colorScheme;
     final shouldHideSpoiler = hideSpoilers && media.shouldHideSpoiler;
-    final summary = shouldHideSpoiler ? null : media.summary;
+    final summary = shouldHideSpoiler ? null : (shallowHome ? homeMetadata?.summary ?? media.summary : media.summary);
     final title = media.grandparentTitle ?? media.displayTitle;
 
     return Column(
@@ -216,7 +222,7 @@ class TvSpotlightBackground extends StatelessWidget {
           SizedBox(height: _sectionGap(scale)),
           Text(
             summary,
-            maxLines: shallowHome ? 3 : compact ? 3 : 4,
+            maxLines: shallowHome ? 4 : compact ? 3 : 4,
             overflow: .ellipsis,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               color: colorScheme.onSurface.withValues(alpha: 0.78),
@@ -284,7 +290,32 @@ class TvSpotlightBackground extends StatelessWidget {
     }
     final facts = <String>[];
     final versions = media.mediaVersions;
-    if (versions != null && versions.length == 1) {
+    final fileVersions = homeFileInfo?.versions;
+    if (fileVersions != null && fileVersions.isNotEmpty) {
+      for (final version in fileVersions.take(2)) {
+        final streams = version.parts.expand((part) => part.streams);
+        final ranges = streams.where((stream) => stream.kind == MediaStreamKind.video)
+            .map((stream) => stream.videoRange.label).whereType<String>().toSet();
+        final audio = version.audioCodec;
+        final video = version.videoCodec;
+        final resolution = version.resolutionFormatted;
+        final fps = version.videoFrameRateLabel;
+        final channels = CodecUtils.formatAudioChannels(version.audioChannels);
+        final audioLabel = audio == null ? null :
+            [CodecUtils.formatAudioCodec(audio, profile: version.audioProfile), if (channels != null) channels].join(' ');
+        final format = <String>[
+          if (fileVersions.length > 1) 'Version ${fileVersions.indexOf(version) + 1}',
+          if (resolution != null) resolution,
+          if (video != null) CodecUtils.formatVideoCodec(video),
+          ...ranges,
+          if (fps != null) fps,
+          if (audioLabel != null) audioLabel,
+          if (version.bitrateFormatted != null) version.bitrateFormatted!,
+        ];
+        addLine(format.join('  ·  '));
+      }
+      if (fileVersions.length > 2) facts.add('${fileVersions.length} versions available');
+    } else if (versions != null && versions.length == 1) {
       final version = versions.single;
       final streams = version.parts.expand((part) => part.streams).toList();
       final video = streams.where((stream) => stream.kind == MediaStreamKind.video);
@@ -304,9 +335,13 @@ class TvSpotlightBackground extends StatelessWidget {
     } else if (versions != null && versions.length > 1) {
       facts.add('${versions.length} versions');
     }
-    final genres = media.genres;
+    final genres = homeMetadata?.genres ?? media.genres;
     if (genres != null && genres.isNotEmpty) facts.addAll(genres.take(2));
     if (facts.isNotEmpty) addLine(facts.join('  ·  '));
+    final directors = homeMetadata?.directors ?? media.directors;
+    final cast = homeMetadata?.roles ?? media.roles;
+    if (directors != null && directors.isNotEmpty) addLine('Director: ${directors.take(2).join(', ')}');
+    if (cast != null && cast.isNotEmpty) addLine('Cast: ${cast.take(3).map((role) => role.tag).join(', ')}');
     return details;
   }
 
@@ -416,7 +451,7 @@ class TvSpotlightBackground extends StatelessWidget {
     // Hub listings carry the scalar rating pair, so the dashboard spotlight
     // shows every score the shelf request already returned — no per-item
     // hydration to lengthen it.
-    final ratings = mediaRatingsFor(media);
+    final ratings = mediaRatingsFor(shallowHome ? homeMetadata ?? media : media);
     if (ratings.isNotEmpty) parts.add(MetadataLineRatings(ratings, dropPriority: 4));
     if (media.contentRating != null) {
       parts.add(MetadataLineText(formatContentRating(media.contentRating!), dropPriority: 2));

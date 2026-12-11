@@ -874,6 +874,12 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           // TV only: a fullscreen leanback app hides the system clock, while a
           // phone status bar and a desktop menu bar already show one.
           if (PlatformDetector.isTV()) ...[
+            Builder(builder: (context) {
+              final size = View.of(context).physicalSize;
+              return Text('GUI ${size.width.round()} × ${size.height.round()}',
+                style: TextStyle(fontSize: 12, color: foregroundColor.withValues(alpha: 0.8)));
+            }),
+            const SizedBox(width: 12),
             SystemClock(
               style: Theme.of(context).textTheme.titleMedium?.copyWith(color: foregroundColor, fontWeight: .w500),
             ),

@@ -111,7 +111,7 @@ class TvBrowseRailLayoutMetrics {
 
 class TvBrowseRailLayout {
   static const double compactTallPosterScale = 0.8;
-  static const double homePosterScale = 1.04;
+  static const double homePosterScale = 0.94;
   static const double compactEpisodeThumbnailScale = compactTallPosterScale;
   static const double fullCardFocusScale = FocusTheme.fullCardFocusScale;
 
@@ -181,6 +181,7 @@ class TvBrowseRailLayout {
     double tallPosterScale = 1.0,
     double widePosterScale = 1.0,
     bool hasLeading = false,
+    bool fitHomeCards = false,
   }) {
     final focusExtra = FocusTheme.focusBorderWidth * 2 * scale;
     final railEdgePadding = focusExtra + (12 * scale);
@@ -210,7 +211,10 @@ class TvBrowseRailLayout {
       horizontalPadding: railEdgePadding * 2,
       itemGap: itemGap,
     );
-    final cardWidth = baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
+    final scaledWidth = baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
+    final homeCount = useWideLayout ? 4 : 6;
+    final homeFit = math.max(1.0, (availableWidth - railEdgePadding * 2 - itemGap * (homeCount - 1)) / homeCount);
+    final cardWidth = fitHomeCards ? math.min(scaledWidth, homeFit) : scaledWidth;
     final posterWidth = fullCardLayout ? cardWidth : cardWidth - (6 * scale);
     final posterHeight = (isPersonHub || isSquareHub)
         ? posterWidth
@@ -339,6 +343,7 @@ class TvBrowseRailLayout {
             scale: scale, fullCardLayout: fullCardLayout, gridSpacing: gridSpacing,
             tallPosterScale: tallPosterScale,
             widePosterScale: widePosterScaleForHub?.call(hub) ?? widePosterScale,
+            fitHomeCards: true,
           ).height),
       ];
       return railTopPaddingForScale(scale) + homeViewportHeightFor(sections, size.height, scale) + railBottomPaddingForScale(scale);
@@ -1298,6 +1303,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                 gridSpacing: gridSpacing,
                 tallPosterScale: widget.tallPosterScale,
                 widePosterScale: wideScales[i],
+                fitHomeCards: widget.multiRowHome,
                 hasLeading: _hasLeadingFor(widget.hubs[i]),
               ),
           ];

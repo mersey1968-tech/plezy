@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../i18n/strings.g.dart';
 import '../media/catalog_item_ref.dart';
 import '../media/media_hub.dart';
+import '../media/media_file_info.dart';
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../models/catalog/catalog_item.dart';
@@ -181,21 +184,71 @@ class _CatalogSpotlightBackgroundState extends State<_CatalogSpotlightBackground
   CatalogItem? _catalogItem;
   MediaItem? _renderItem;
   Color? _accentColor;
+  MediaFileInfo? _homeFileInfo;
+  MediaItem? _homeMetadata;
+  Timer? _detailTimer;
+  int _detailGeneration = 0;
+  final _detailCache = <String, ({MediaItem? metadata, MediaFileInfo? fileInfo})>{};
 
   @override
   void initState() {
     super.initState();
     _rehydrateCatalogItem();
+    _scheduleHomeDetails();
   }
 
   @override
   void didUpdateWidget(_CatalogSpotlightBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.item?.globalKey != oldWidget.item?.globalKey || widget.client != oldWidget.client) {
+      _scheduleHomeDetails();
+    }
     if (!identical(widget.item, oldWidget.item)) {
       _rehydrateCatalogItem();
     } else if (widget.targetWidthPx != oldWidget.targetWidthPx) {
       _projectArtwork();
     }
+  }
+
+  @override
+  void dispose() {
+    _detailTimer?.cancel();
+    _detailGeneration++;
+    super.dispose();
+  }
+
+  void _scheduleHomeDetails() {
+    _detailTimer?.cancel();
+    final generation = ++_detailGeneration;
+    _homeFileInfo = null;
+    _homeMetadata = null;
+    final item = widget.item;
+    final client = widget.client;
+    if (!widget.multiRowHome || item == null || client == null || !(item.isMovie || item.isEpisode)) return;
+    final key = item.globalKey;
+    final cached = _detailCache[key];
+    if (cached != null) {
+      _homeMetadata = cached.metadata;
+      _homeFileInfo = cached.fileInfo;
+      return;
+    }
+    // Only hydrate a settled selection, never every intermediate keypress.
+    _detailTimer = Timer(const Duration(milliseconds: 450), () async {
+      MediaItem? metadata;
+      MediaFileInfo? fileInfo;
+      try { metadata = await client.fetchItem(item.id); } catch (_) {}
+      if (!mounted || generation != _detailGeneration) return;
+      try { fileInfo = await client.getFileInfo(item); } catch (_) {}
+      if (!mounted || generation != _detailGeneration) return;
+      if (metadata != null || fileInfo != null) {
+        if (_detailCache.length >= 32) _detailCache.remove(_detailCache.keys.first);
+        _detailCache[key] = (metadata: metadata, fileInfo: fileInfo);
+      }
+      setState(() {
+        _homeMetadata = metadata;
+        _homeFileInfo = fileInfo;
+      });
+    });
   }
 
   void _rehydrateCatalogItem() {
@@ -266,6 +319,8 @@ class _CatalogSpotlightBackgroundState extends State<_CatalogSpotlightBackground
       contentLeft: widget.contentLeft,
       compact: true,
       shallowHome: widget.multiRowHome,
+      homeMetadata: _homeMetadata,
+      homeFileInfo: _homeFileInfo,
       metadataTrailing: _buildNextEpisodeMetadata(context),
     );
     if (accentColor == null) return background;
