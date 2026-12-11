@@ -1,0 +1,58 @@
+"""Reconstruct renderer from the exact installed, verified Shining V10 Precision commit.
+Execute the pinned source-generation steps only; never publish or build its standalone APK.
+"""
+from pathlib import Path
+import subprocess, shutil, re, hashlib
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "shining-source"
+SHA = "ee34e2e963773ca3408dad198279365f968fd69b"
+assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SRC, text=True).strip() == SHA
+wf = (SRC / ".github/workflows/reflite-dlna.yml").read_text().splitlines()
+steps = []
+for i, line in enumerate(wf):
+    if line.startswith("      - name: "):
+        name = line.split("name: ",1)[1]
+        if name == "Build Reflite APK":
+            break
+        end = i+1
+        while end < len(wf) and not wf[end].startswith("      - ") and not re.match(r"^  \\w", wf[end]):
+            end += 1
+        block = wf[i+1:end]
+        for j, row in enumerate(block):
+            if row.startswith("        run: "):
+                command = row[len("        run: "):]
+                if command == "|":
+                    command = "\n".join(x[10:] if x.startswith("          ") else x for x in block[j+1:])
+                steps.append((name, command))
+                break
+assert len(steps) > 55, len(steps)
+assert steps[0][0] == "Unpack stable Android project"
+for name, command in steps:
+    print("Shining source step:", name, flush=True)
+    subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=SRC, check=True)
+proj = SRC / "proj/app/src/main"
+src = proj / "java/com/example/liteplayer"
+dst = ROOT / "android/app/src/main"
+files = ["ReferenceScalerView.kt","Temporal720.kt","Temporal1080.kt","FsrcnnxPipeline.kt","ShiningPresentation.kt","BbcLut.kt","HighlightProbe.kt"]
+out = dst / "java/com/example/liteplayer"
+out.mkdir(parents=True, exist_ok=True)
+for name in files:
+    p = src / name
+    assert p.is_file(), name
+    data = p.read_bytes()
+    print(name, hashlib.sha256(data).hexdigest(), flush=True)
+    shutil.copyfile(p, out / name)
+# JNI symbol names rely on the original class package. Keep that name intact
+# through R8. This annotation does not change the rendering math.
+p = out / "ReferenceScalerView.kt"
+s = p.read_text()
+assert s.count("class ReferenceScalerView(") == 1
+p.write_text(s.replace("class ReferenceScalerView(", "@androidx.annotation.Keep\nclass ReferenceScalerView(", 1))
+for name in ("reflite", "bbc-luts"):
+    shutil.copytree(proj / "assets" / name, dst / "assets" / name, dirs_exist_ok=True)
+jni = dst / "jniLibs/arm64-v8a"
+jni.mkdir(parents=True, exist_ok=True)
+for name in ("libreflite_timing.so", "libshining_gpu.so"):
+    shutil.copyfile(proj / "jniLibs/arm64-v8a" / name, jni / name)
+print("Pinned Shining renderer staged:", SHA)

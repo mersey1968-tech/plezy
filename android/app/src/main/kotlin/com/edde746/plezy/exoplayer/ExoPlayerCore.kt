@@ -1,6 +1,8 @@
 package com.edde746.plezy.exoplayer
 
 import android.app.Activity
+import com.example.liteplayer.ReferenceScalerView
+import com.example.liteplayer.ShiningPresentation
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Color
@@ -556,6 +558,142 @@ class ExoPlayerCore(private val activity: Activity) :
   private var debugDvModeOverride: DvConversionMode? = null
   private var dv7RetryAttempted = false
   private var currentVideoFormat: Format? = null
+
+  // Exact Shining V10 Precision renderer, generated from the pinned upstream
+  // commit. Plezy retains ownership of the decoder, audio, subtitles and queue.
+  private var shiningProfile = 4
+  private var shiningHdr = true
+  private var shiningView: ReferenceScalerView? = null
+  private var shiningFailed = false
+  private var shiningStableSince = 0L
+  private var shiningModeId = -1
+  private var shiningWidth = 0
+  private var shiningHeight = 0
+  private var shiningStatus = "Native"
+  private var shiningEpoch = 0
+
+  fun configureShining(profile: Int, hdr: Boolean) {
+    shiningProfile = profile.coerceIn(0, 4)
+    shiningHdr = hdr
+  }
+
+  private fun shiningEligible(f: Format?): Boolean {
+    if (shiningProfile == 0 || shiningFailed || currentMediaIsLive || f == null ||
+      activity.isInPictureInPictureMode || f.width !in 1..1920 || f.height !in 1..1080 ||
+      (f.width < 960 && f.height < 540)) return false
+    if (f.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION ||
+      f.codecs.orEmpty().split(',').any { it.trim().startsWith("dv", ignoreCase = true) }) return false
+    val ci = f.colorInfo
+    if (ci?.colorTransfer == C.COLOR_TRANSFER_ST2084 || ci?.colorTransfer == C.COLOR_TRANSFER_HLG ||
+      ci?.colorSpace == C.COLOR_SPACE_BT2020) return false
+    return true
+  }
+
+  private fun detachShining(restore: Boolean = true) {
+    shiningEpoch++
+    val old = shiningView ?: return
+    shiningView = null
+    old.onSurfaceReady = null
+    old.onFailure = null
+    old.onCinemaReady = null
+    if (restore) {
+      surfaceView?.visibility = View.VISIBLE
+      surfaceView?.let { exoPlayer?.setVideoSurfaceView(it) }
+    }
+    old.close()
+    old.onPause()
+    (old.parent as? ViewGroup)?.removeView(old)
+    shiningStatus = if (shiningFailed) "Native fallback" else "Native"
+  }
+
+  private fun failShining(reason: String) {
+    Log.w(TAG, "Shining fallback: $reason")
+    shiningFailed = true
+    detachShining()
+    shiningStatus = "Native fallback: $reason"
+    updateTunnelingState("Shining fallback")
+  }
+
+  // Called on the main thread by the normal position loop. Wait until the
+  // actual display cadence is stable; never negotiate a second HDMI mode here.
+  private fun maybeAttachShining(player: ExoPlayer) {
+    if (disposing) return
+    val f = currentVideoFormat
+    if (!shiningEligible(f)) {
+      if (shiningView != null) detachShining()
+      shiningStableSince = 0L
+      return
+    }
+    f ?: return
+    if (shiningView != null) {
+      if (shiningWidth != f.width || shiningHeight != f.height) {
+        detachShining()
+        shiningStableSince = 0L
+      }
+      return
+    }
+    if (player.playbackState != Player.STATE_READY || !player.isPlaying ||
+      currentTunneledPlayback || !hasRenderedVideoFrameForMedia) return
+    val fps = f.frameRate.takeIf { it > 1f && it.isFinite() }
+      ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
+      ?: detectedFrameRate.takeIf { it > 1f && it.isFinite() } ?: return
+    val mode = activity.window.decorView.display?.mode ?: return
+    val hz = mode.refreshRate
+    val multiple = kotlin.math.round(hz / fps).coerceAtLeast(1f)
+    if (kotlin.math.abs(hz - multiple * fps) > 0.15f ||
+      (kotlin.math.abs(fps - 25f) < .25f && kotlin.math.abs(hz - 50f) > .25f)) {
+      shiningStableSince = 0L
+      return
+    }
+    val now = android.os.SystemClock.uptimeMillis()
+    if (shiningStableSince == 0L || shiningModeId != mode.modeId) {
+      shiningStableSince = now
+      shiningModeId = mode.modeId
+      return
+    }
+    if (now - shiningStableSince < 500L) return
+    val parent = videoAspectContainer ?: return
+    val epoch = ++shiningEpoch
+    val generation = currentMediaGeneration
+    try {
+      ShiningPresentation.enhanced = shiningProfile != 1
+      ShiningPresentation.bbc = shiningProfile == 3
+      ShiningPresentation.specular = shiningProfile == 4
+      ShiningPresentation.requestedEpoch++
+      val gpu = ReferenceScalerView(activity, shiningHdr && Build.VERSION.SDK_INT >= 28)
+      shiningView = gpu
+      shiningWidth = f.width
+      shiningHeight = f.height
+      shiningStatus = "Attaching"
+      gpu.setSourceSize(f.width, f.height)
+      gpu.onFailure = { reason ->
+        if (shiningView === gpu && epoch == shiningEpoch) failShining(reason)
+      }
+      gpu.onSurfaceReady = ready@{ target ->
+        if (disposing || shiningView !== gpu || epoch != shiningEpoch ||
+          generation != currentMediaGeneration || !shiningEligible(currentVideoFormat) ||
+          exoPlayer !== player) return@ready
+        if (!target.isValid) { failShining("Invalid decoder surface"); return@ready }
+        try {
+          player.setVideoSurface(target)
+          surfaceView?.visibility = View.INVISIBLE
+          gpu.resetDisplayTiming()
+          if (Build.VERSION.SDK_INT >= 30 && gpu.holder.surface.isValid) {
+            gpu.holder.surface.setFrameRate(fps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+          }
+          shiningStatus = "Shining active"
+        } catch (e: Exception) { failShining(e.message ?: "Surface switch failed") }
+      }
+      gpu.setZOrderMediaOverlay(false)
+      FlutterOverlayHelper.applyCompositionOrder(gpu, -2)
+      parent.addView(gpu, FrameLayout.LayoutParams(-1, -1))
+      handler.postDelayed({
+        if (!disposing && shiningView === gpu && epoch == shiningEpoch && shiningStatus == "Attaching") {
+          failShining("GPU surface timeout")
+        }
+      }, 5000L)
+    } catch (e: Throwable) { failShining(e.message ?: "GPU initialization failed") }
+  }
   private var loggedNativeDvSelectionKey: String? = null
   private var loggedNativeDvFirstFrame = false
   private var loggedDvPlaybackPathKey: String? = null
@@ -1020,6 +1158,7 @@ class ExoPlayerCore(private val activity: Activity) :
           val bufferedPosition = player.bufferedPosition
           updateVideoDecoderRecoveryHealth(currentPosition, player.isPlaying)
           updateRenderedFrameProgress(player)
+          maybeAttachShining(player)
 
           // Emit position changes (every 250ms update). A media generation that
           // already reported its terminal event keeps the position it ended on:
@@ -1251,6 +1390,7 @@ class ExoPlayerCore(private val activity: Activity) :
     } else {
       currentVideoFormat = null
     }
+    if (!shiningEligible(currentVideoFormat) && shiningView != null) detachShining()
     if (audioGroup != null) {
       val af = audioGroup.mediaTrackGroup.getFormat(0)
       emitLog("info", "tracks", "Audio: ${formatAudioSummary(af)}")
@@ -2692,6 +2832,7 @@ class ExoPlayerCore(private val activity: Activity) :
     val player = exoPlayer ?: return null
     val audioDelayActive = (renderersFactory?.audioDelayUs?.get() ?: 0L) != 0L
     return tunnelingUserEnabled &&
+      !shiningEligible(currentVideoFormat) &&
       !DeviceQuirks.hasUnreliableTunneledPlayback(contentFrameRate) &&
       (player.playbackParameters.speed == 1f) &&
       !tunnelingDisabledForCodec &&
@@ -3413,6 +3554,12 @@ class ExoPlayerCore(private val activity: Activity) :
     resumeStallRecoveryCount = 0
     loggedResumeStallCap = false
 
+    detachShining()
+    shiningFailed = false
+    shiningStableSince = 0L
+    shiningModeId = -1
+    shiningStatus = "Native"
+
     // Reset FPS detection for new content
     detectedFrameRate = -1f
     this.contentFrameRate = contentFrameRate
@@ -3798,6 +3945,8 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun stop() {
+    detachShining()
+    shiningStableSince = 0L
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3819,6 +3968,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // from open/reload recovery re-seek back over an early seek near zero once
     // ExoPlayer reports STATE_READY.
     pendingStartPositionMs = 0L
+    shiningView?.resetDisplayTiming()
     player.seekTo(clampedPositionMs)
     lastPosition = clampedPositionMs
     lastKnownGoodPositionMs = clampedPositionMs
@@ -4135,7 +4285,10 @@ class ExoPlayerCore(private val activity: Activity) :
       onComplete(false)
       return
     }
-    mgr.setVideoFrameRate(fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight, matchResolution, onComplete)
+    mgr.setVideoFrameRate(fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight, matchResolution && !shiningEligible(currentVideoFormat)) { switched ->
+      shiningView?.resetDisplayTiming()
+      onComplete(switched)
+    }
   }
 
   override fun clearVideoFrameRate() {
@@ -4176,6 +4329,10 @@ class ExoPlayerCore(private val activity: Activity) :
 
     return mapOf(
       // Video metrics
+      "shiningBuild" to "V10 Precision ee34e2e",
+      "shiningStatus" to shiningStatus,
+      "shiningProfile" to shiningProfile,
+      "shiningConfirmation" to ShiningPresentation.confirmation,
       "videoCodec" to videoFormat?.codecs,
       "videoMimeType" to videoFormat?.sampleMimeType,
       "videoWidth" to videoFormat?.width,
@@ -4391,6 +4548,7 @@ class ExoPlayerCore(private val activity: Activity) :
     audioTrackGroupMap.clear()
     subtitleTrackGroupMap.clear()
     exoPlayer?.clearVideoSurface()
+    detachShining(restore = false)
     exoPlayer?.removeListener(this)
     exoPlayer?.release()
     exoPlayer = null

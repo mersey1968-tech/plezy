@@ -23,6 +23,15 @@ jobs:
           flutter-version: '3.47.1'
           cache: true
           pub-cache: false
+      - name: Check out exact installed Shining source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mersey1968-tech/LITEPLAYER
+          ref: ee34e2e963773ca3408dad198279365f968fd69b
+          path: shining-source
+          persist-credentials: false
+      - name: Reconstruct exact Shining renderer and stage Android sources
+        run: python3 scripts/stage_shining_renderer.py
       - name: Resolve pinned dependencies
         run: flutter pub get --enforce-lockfile --no-example
       - name: Build ARM64 release-mode test APK
@@ -37,6 +46,10 @@ jobs:
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Media-ARM64.apk | tee /tmp/reflite-apk.txt
           grep -F "package: name='com.rc0.media'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
+          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          sha256sum dist/Reflite-Media-ARM64.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: Reflite-Media-ARM64

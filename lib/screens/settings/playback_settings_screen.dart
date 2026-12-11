@@ -76,6 +76,8 @@ class PlaybackSettingsScreen extends StatelessWidget {
                 _hardwareDecodingTile(),
                 if (exoActive) _playbackBufferTile(),
                 if (exoActive) _tunneledPlaybackTile(),
+                if (exoActive) _shiningProfileTile(),
+                if (exoActive) _shiningHdrTile(),
                 if (PlatformDetector.supportsPictureInPicture()) _autoPipTile(),
               ],
             ),
@@ -597,6 +599,23 @@ class PlaybackSettingsScreen extends StatelessWidget {
     subtitleBuilder: (v) => t.settings.secondsUnit(seconds: v.toString()),
     labelText: t.settings.secondsLabel,
     suffixText: t.settings.secondsShort,
+  );
+
+  static const _shiningProfiles = ['Native (no processing)', 'Source faithful', 'Enhanced (V10.1)', 'BBC HDR (5a + 7a)', 'Shining HDR'];
+
+  Widget _shiningProfileTile() => SettingSelectionTile<int>(
+    pref: SettingsService.shiningProfile,
+    icon: Symbols.hdr_strong_rounded,
+    title: 'Reflite picture profile',
+    subtitleBuilder: (v) => '${_shiningProfiles[v.clamp(0, 4).toInt()]} · V10 Precision ee34e2e',
+    options: List.generate(_shiningProfiles.length, (i) => DialogOption(value: i, title: _shiningProfiles[i])),
+  );
+
+  Widget _shiningHdrTile() => SettingSwitchTile(
+    pref: SettingsService.shiningHdrOutput,
+    icon: Symbols.hdr_strong_rounded,
+    title: 'Reflite SDR-to-HDR',
+    subtitle: 'Off = SDR upscaling only. Native HDR10 and Dolby Vision bypass processing. Applies on next playback.',
   );
 
   Widget _tunneledPlaybackTile() => SettingSwitchTile(

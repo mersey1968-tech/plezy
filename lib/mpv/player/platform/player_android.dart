@@ -201,6 +201,10 @@ class PlayerAndroid extends PlayerBase {
       // Show the video layer
       await setVisible(true);
 
+      await invoke('configureShining', {
+        'profile': SettingsService.instance.read(SettingsService.shiningProfile),
+        'hdr': SettingsService.instance.read(SettingsService.shiningHdrOutput),
+      });
       await invoke('open', {
         'uri': media.uri,
         'headers': media.headers,
