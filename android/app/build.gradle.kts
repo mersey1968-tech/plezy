@@ -303,7 +303,7 @@ android {
   }
 
   defaultConfig {
-    applicationId = "com.edde746.plezy"
+    applicationId = "com.rc0.media"
     minSdk = 25 // Fire OS 6.x (API 25); the mpv-android AAR shares the same floor
     targetSdk = flutter.targetSdkVersion
     versionCode = flutter.versionCode
@@ -357,7 +357,10 @@ android {
       if (keystorePropertiesFile.exists()) {
         signingConfig = signingConfigs.getByName("release")
       }
-      // If key.properties doesn't exist, it will use debug signing for CI builds
+      else {
+        // Sideload-only experimental build; production signing is unchanged when supplied.
+        signingConfig = signingConfigs.getByName("debug")
+      }
       ndk {
         debugSymbolLevel = "FULL"
       }

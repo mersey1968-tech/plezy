@@ -1,0 +1,44 @@
+name: Reflite Media ARM64 test
+on:
+  push:
+    branches: [reflite-media-center]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Resolve pinned dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+      - name: Build ARM64 release-mode test APK
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+      - name: Verify installable APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/Reflite-Media-ARM64.apk
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose dist/Reflite-Media-ARM64.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Media-ARM64.apk | tee /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.media'" /tmp/reflite-apk.txt
+          grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Reflite-Media-ARM64
+          path: dist/Reflite-Media-ARM64.apk
+          if-no-files-found: error

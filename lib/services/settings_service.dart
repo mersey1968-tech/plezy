@@ -811,7 +811,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// Seconds the Play Next prompt counts down before auto-advancing (#1827).
   /// 0 skips the prompt entirely and starts the next episode immediately.
   /// Only consulted while [autoPlayNextEpisode] is on.
-  static final playNextCountdown = IntPref('play_next_countdown', defaultValue: 5, transform: (v) => v.clamp(0, 30));
+  static final playNextCountdown = IntPref('play_next_countdown', defaultValue: 0, transform: (v) => v.clamp(0, 30));
 
   /// Touch gestures on the player surface (#1810). Each defaults on; the
   /// edge swipes gate [MobileEdgeAdjustmentTracker] tracking and the zoom
@@ -863,7 +863,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// default, and honoring those picks would leave the devices that most
   /// need the new backend on the old one. Dropping it ([onInit]) puts every
   /// install on mpv; choosing ExoPlayer again writes this key and sticks.
-  static const useExoPlayer = BoolPref('android_use_exoplayer');
+  static const useExoPlayer = BoolPref('android_use_exoplayer', defaultValue: true);
   static const startupSection = EnumPref<NavigationTabId>(
     'startup_section',
     values: NavigationTabId.values,
@@ -918,7 +918,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// per machine, so reset-only in the registry.
   static const audioOutputDevice = StringPref('audio_output_device', defaultValue: 'auto');
   static const liveTvDefaultFavorites = BoolPref('live_tv_default_favorites');
-  static const matchRefreshRate = BoolPref('match_refresh_rate');
+  static const matchRefreshRate = BoolPref('match_refresh_rate', defaultValue: true);
   static const matchDynamicRange = BoolPref('match_dynamic_range');
   static const appLocale = _AppLocalePref();
   static const autoPip = _AutoPipPref();
