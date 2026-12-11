@@ -30,6 +30,7 @@ class TvSpotlightBackground extends StatelessWidget {
   final double? contentTop;
   final double? contentLeft;
   final bool compact;
+  final bool shallowHome;
   final bool showInfo;
   final String? Function(String? artworkPath)? localArtworkPathResolver;
   final bool allowNetwork;
@@ -46,6 +47,7 @@ class TvSpotlightBackground extends StatelessWidget {
     this.contentTop,
     this.contentLeft,
     this.compact = false,
+    this.shallowHome = false,
     this.showInfo = true,
     this.localArtworkPathResolver,
     this.allowNetwork = true,
@@ -73,7 +75,9 @@ class TvSpotlightBackground extends StatelessWidget {
         final backdropSize = cornerBackdrop ? Size(size.width * 0.68, size.height * 0.72) : size;
         final backdrop = CyclingMediaBackdrop(
           mediaKey: media?.globalKey,
-          imagePaths: media?.heroRotationPaths(containerAspectRatio: containerAspect) ?? const [],
+          imagePaths: shallowHome
+              ? fallbackPaths.take(1).toList(growable: false)
+              : media?.heroRotationPaths(containerAspectRatio: containerAspect) ?? const [],
           fallbackImagePaths: fallbackPaths,
           client: client,
           localArtworkPathResolver: localArtworkPathResolver == null ? null : (path) => localArtworkPathResolver!(path),
@@ -104,7 +108,7 @@ class TvSpotlightBackground extends StatelessWidget {
                   bgColor.withValues(alpha: 0),
                   bgColor.withValues(alpha: 0.96),
                 ],
-                stops: const [0.0, 0.38, 0.38, 1.0],
+                stops: shallowHome ? const [0.0, 0.20, 0.20, 0.58] : const [0.0, 0.38, 0.38, 1.0],
               ),
             ),
             if (media != null && showInfo)
@@ -203,14 +207,14 @@ class TvSpotlightBackground extends StatelessWidget {
       crossAxisAlignment: .start,
       mainAxisSize: .min,
       children: [
-        _buildLogoOrTitle(context, media, title, width),
+        if (shallowHome) _buildTitle(context, title) else _buildLogoOrTitle(context, media, title, width),
         SizedBox(height: _sectionGap(scale)),
         _buildMetadataLine(context, media),
         if (summary != null && summary.isNotEmpty) ...[
           SizedBox(height: _sectionGap(scale)),
           Text(
             summary,
-            maxLines: compact ? 3 : 4,
+            maxLines: shallowHome ? 2 : compact ? 3 : 4,
             overflow: .ellipsis,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               color: colorScheme.onSurface.withValues(alpha: 0.78),
@@ -379,7 +383,7 @@ class TvSpotlightBackground extends StatelessWidget {
     );
   }
 
-  double _sectionGap(double scale) => (compact ? 10 : 16) * scale;
+  double _sectionGap(double scale) => (shallowHome ? 5 : compact ? 10 : 16) * scale;
 
   double _logoWidth(double scale) =>
       (compact ? TvLayoutConstants.compactHeroLogoWidth : TvLayoutConstants.heroLogoWidth) * scale;
@@ -387,7 +391,7 @@ class TvSpotlightBackground extends StatelessWidget {
   double _logoHeight(double scale) =>
       (compact ? TvLayoutConstants.compactHeroLogoHeight : TvLayoutConstants.heroLogoHeight) * scale;
 
-  double _titleFontSize(double scale) => (compact ? 36 : 54) * scale;
+  double _titleFontSize(double scale) => (shallowHome ? 30 : compact ? 36 : 54) * scale;
 
   double _metadataFontSize(double scale) => (compact ? 16 : 18) * scale;
 

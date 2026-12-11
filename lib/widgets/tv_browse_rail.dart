@@ -386,6 +386,7 @@ class TvBrowseRail extends StatefulWidget {
   final FutureOr<bool> Function(MediaHub hub, MediaItem item)? onActivateItem;
   final double tallPosterScale;
   final double widePosterScale;
+  final bool multiRowHome;
   final String? initialHubId;
   final String? initialItemId;
   final bool autofocus;
@@ -425,6 +426,7 @@ class TvBrowseRail extends StatefulWidget {
     this.onActivateItem,
     this.tallPosterScale = 1.0,
     this.widePosterScale = 1.0,
+    this.multiRowHome = false,
     this.initialHubId,
     this.initialItemId,
     this.autofocus = false,
@@ -1291,11 +1293,20 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
           for (final height in sectionHeights) {
             if (height > viewportSectionHeight) viewportSectionHeight = height;
           }
-          final viewportHeight = TvBrowseRailLayout.viewportHeightFor(
+          final singleRowViewportHeight = TvBrowseRailLayout.viewportHeightFor(
             hubCount: widget.hubs.length,
             scale: scale,
             sectionHeight: viewportSectionHeight,
           );
+          // Home shows a second full shelf whenever the screen and density
+          // permit, while retaining the existing locked-row navigation.
+          final homeViewportBudget = MediaQuery.sizeOf(context).height * 0.60;
+          final twoRows = sectionHeights.length > 1
+              ? sectionHeights[0] + sectionHeights[1]
+              : singleRowViewportHeight;
+          final viewportHeight = widget.multiRowHome
+              ? math.max(singleRowViewportHeight, math.min(twoRows, homeViewportBudget))
+              : singleRowViewportHeight;
           final bottomPadding = (viewportHeight - sectionHeights.last).clamp(0.0, double.infinity).toDouble();
           _sectionMaxScrollExtent = (nextOffset + bottomPadding - viewportHeight)
               .clamp(0.0, double.infinity)

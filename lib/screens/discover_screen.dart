@@ -194,7 +194,18 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     if (_onDeck.isNotEmpty) {
       hubs.add(_continueWatchingHub);
     }
-    hubs.addAll(_hubs.where((hub) => hub.items.isNotEmpty));
+    final available = _hubs.where((hub) => hub.items.isNotEmpty).toList();
+    bool isRecent(MediaHub hub) {
+      final key = '${hub.identifier ?? ''} ${hub.id} ${hub.title}'.toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]'), '');
+      return key.contains('recentlyadded') || key.contains('recentlyreleased') ||
+          key.contains('latest') || key.contains('recentadded');
+    }
+    final recent = available.where(isRecent).toList();
+    // Prefer personal-library additions, not trending/recommendation shelves.
+    // Preserve server-supplied rows as a fallback when a server exposes no
+    // identifiable recently-added shelf.
+    hubs.addAll(recent.isEmpty ? available : recent);
     _tvBrowseHubsCache = hubs;
     _tvBrowseHubsCacheKey = key;
     return hubs;
@@ -1150,8 +1161,9 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       loadMoreItems: (hub) => hub.id == 'continue_watching' ? _discover.loadAllContinueWatching : null,
       onNavigateUp: _focusTopActions,
       onNavigateToSidebar: _navigateToSidebar,
-      tallPosterScale: TvBrowseRailLayout.compactTallPosterScale,
-      widePosterScale: TvBrowseRailLayout.compactEpisodeThumbnailScale,
+      tallPosterScale: 0.64,
+      widePosterScale: 0.64,
+      multiRowHome: true,
     );
   }
 
@@ -1178,6 +1190,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final browseHubs = _tvBrowseHubs;
 
     return TvSpotlightScaffold(
+      multiRowHome: true,
       hubs: browseHubs,
       spotlightListenable: _spotlight,
       resolveSpotlight: () => _spotlight.resolve(browseHubs),
