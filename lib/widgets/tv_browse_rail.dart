@@ -1305,9 +1305,14 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
               ? sectionHeights[0] + sectionHeights[1]
               : singleRowViewportHeight;
           final viewportHeight = widget.multiRowHome
-              ? math.max(singleRowViewportHeight, math.min(twoRows, homeViewportBudget))
+              ? math.min(nextOffset, math.max(singleRowViewportHeight, math.min(twoRows, homeViewportBudget)))
               : singleRowViewportHeight;
-          final bottomPadding = (viewportHeight - sectionHeights.last).clamp(0.0, double.infinity).toDouble();
+          // Do not artificially scroll the final home shelf to the top of
+          // a two-row viewport. Keep the previous shelf visible above it.
+          // Single-shelf homes also shrink the rail to their actual content.
+          final bottomPadding = widget.multiRowHome
+              ? 0.0
+              : (viewportHeight - sectionHeights.last).clamp(0.0, double.infinity).toDouble();
           _sectionMaxScrollExtent = (nextOffset + bottomPadding - viewportHeight)
               .clamp(0.0, double.infinity)
               .toDouble();
