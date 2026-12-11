@@ -140,11 +140,25 @@ class TvBrowseRailLayout {
     return sectionHeight + peekHeight;
   }
 
-  /// A complete shelf per page. All home shelves share the tallest
-  /// section's extent; shorter shelves are bottom-aligned within the page.
+  /// Two complete shelves per page, without a clipped third shelf.
+  static double homeScaleForSize(Size size) => (size.height / 1080).clamp(0.5, 1.35).toDouble();
+
   static double homeViewportHeightFor(List<double> sections, double screenHeight, double scale) {
-    if (sections.isEmpty) return 0.0;
-    return sections.reduce(math.max);
+    double tallest = 0;
+    for (var i = 0; i < sections.length; i += 2) {
+      final pair = sections[i] + (i + 1 < sections.length ? sections[i + 1] : 0.0);
+      tallest = math.max(tallest, pair);
+    }
+    return tallest;
+  }
+
+  static List<double> homeSectionExtents(List<double> sections, double viewport) {
+    final result = List<double>.of(sections);
+    for (var i = 0; i < result.length; i += 2) {
+      final pair = result[i] + (i + 1 < result.length ? result[i + 1] : 0.0);
+      result[i] += math.max(0.0, viewport - pair);
+    }
+    return result;
   }
 
   static bool isPersonHub(MediaHub hub) => hub.type == 'person';
@@ -179,6 +193,7 @@ class TvBrowseRailLayout {
     double widePosterScale = 1.0,
     bool hasLeading = false,
     bool fitHomeCards = false,
+    double? homeScreenHeight,
   }) {
     final focusExtra = FocusTheme.focusBorderWidth * 2 * scale;
     final railEdgePadding = focusExtra + (12 * scale);
@@ -209,10 +224,16 @@ class TvBrowseRailLayout {
       itemGap: itemGap,
     );
     final scaledWidth = baseCardWidth * (useWideLayout ? widePosterScale : tallPosterScale);
-    final homeCount = useWideLayout ? 4 : 6;
+    final homeCount = useWideLayout ? 5 : 8;
     final homeFit = math.max(1.0, (availableWidth - railEdgePadding * 2 - itemGap * (homeCount - 1)) / homeCount);
+    final homeAspect = isPersonHub || isSquareHub ? 1.0 : useWideLayout ? 9 / 16 : 1.5;
+    final labelBudget = fullCardLayout ? 0.0 : (isPersonHub ? 52 : 36) * scale;
+    final verticalBudget = homeScreenHeight == null ? double.infinity
+        : math.max(24.0, homeScreenHeight * 0.28 -
+            hubStripHeightForScale(scale) - labelBudget - focusExtra - 23 * scale);
+    final heightFit = verticalBudget / homeAspect + (fullCardLayout ? 0.0 : 6 * scale);
     final cardWidth = fitHomeCards
-        ? math.min(scaledWidth, homeFit) * (hub.isContinueWatchingHub ? 0.82 : 1.0)
+        ? math.min(math.min(scaledWidth, homeFit), heightFit)
         : scaledWidth;
     final posterWidth = fullCardLayout ? cardWidth : cardWidth - (6 * scale);
     final posterHeight = (isPersonHub || isSquareHub)
@@ -330,7 +351,7 @@ class TvBrowseRailLayout {
   }) {
     if (hubs.isEmpty) return 0;
 
-    final scale = scaleForSize(size);
+    final scale = multiRowHome ? homeScaleForSize(size) : scaleForSize(size);
     final availableWidth = size.width - horizontalInsetForScale(scale);
     if (availableWidth <= 0) return 0;
     if (multiRowHome) {
@@ -343,6 +364,7 @@ class TvBrowseRailLayout {
             tallPosterScale: tallPosterScale,
             widePosterScale: widePosterScaleForHub?.call(hub) ?? widePosterScale,
             fitHomeCards: true,
+            homeScreenHeight: size.height,
           ).height),
       ];
       return railTopPaddingForScale(scale) + homeViewportHeightFor(sections, size.height, scale) + railBottomPaddingForScale(scale);
@@ -964,7 +986,8 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
   /// section key path in [_scrollActiveHubToTop].
   bool _alignActiveHubToTop({required bool animate}) {
     if (!_verticalController.hasClients || _hubIndex < 0 || _hubIndex >= _sectionOffsets.length) return false;
-    final target = _sectionOffsets[_hubIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble();
+    final pageIndex = widget.multiRowHome ? _hubIndex - _hubIndex % 2 : _hubIndex;
+    final target = _sectionOffsets[pageIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble();
     if (animate) {
       _startVerticalScrollAnimation(
         () => _verticalController.animateTo(target, duration: _navigationScrollDuration, curve: Curves.easeOutCubic),
@@ -993,7 +1016,8 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     bool overlaps(double start) => top < start + viewport && bottom > start;
     if (overlaps(position.pixels)) return true;
     if (_hubIndex < 0 || _hubIndex >= _sectionOffsets.length) return true;
-    return overlaps(_sectionOffsets[_hubIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble());
+    final pageIndex = widget.multiRowHome ? _hubIndex - _hubIndex % 2 : _hubIndex;
+    return overlaps(_sectionOffsets[pageIndex].clamp(0.0, _sectionMaxScrollExtent).toDouble());
   }
 
   void _scrollActiveHubToTop({bool animate = true}) {
@@ -1256,7 +1280,9 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
     );
   }
 
-  double _scale(BuildContext context) => TvBrowseRailLayout.scaleForSize(MediaQuery.sizeOf(context));
+  double _scale(BuildContext context) => widget.multiRowHome
+      ? TvBrowseRailLayout.homeScaleForSize(MediaQuery.sizeOf(context))
+      : TvBrowseRailLayout.scaleForSize(MediaQuery.sizeOf(context));
 
   double _horizontalInset(BuildContext context) => TvBrowseRailLayout.horizontalInsetForScale(_scale(context));
 
@@ -1303,6 +1329,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
                 tallPosterScale: widget.tallPosterScale,
                 widePosterScale: wideScales[i],
                 fitHomeCards: widget.multiRowHome,
+                homeScreenHeight: widget.multiRowHome ? MediaQuery.sizeOf(context).height : null,
                 hasLeading: _hasLeadingFor(widget.hubs[i]),
               ),
           ];
@@ -1314,7 +1341,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
               ? TvBrowseRailLayout.homeViewportHeightFor(naturalSectionHeights, MediaQuery.sizeOf(context).height, scale)
               : 0.0;
           final sectionHeights = widget.multiRowHome
-              ? List<double>.filled(naturalSectionHeights.length, homePageHeight)
+              ? TvBrowseRailLayout.homeSectionExtents(naturalSectionHeights, homePageHeight)
               : naturalSectionHeights;
           final offsets = <double>[];
           var nextOffset = 0.0;
@@ -1335,7 +1362,7 @@ class TvBrowseRailState extends State<TvBrowseRail> with TickerProviderStateMixi
             sectionHeight: viewportSectionHeight,
           );
           final viewportHeight = widget.multiRowHome
-              ? TvBrowseRailLayout.homeViewportHeightFor(sectionHeights, MediaQuery.sizeOf(context).height, scale)
+              ? homePageHeight
               : singleRowViewportHeight;
           // Do not artificially scroll the final home shelf to the top of
           // a two-row viewport. Keep the previous shelf visible above it.

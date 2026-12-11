@@ -6,9 +6,7 @@ import 'package:flutter/material.dart';
 import '../i18n/strings.g.dart';
 import '../media/media_item.dart';
 import '../media/media_item_types.dart';
-import '../media/media_stream.dart';
 import '../media/media_file_info.dart' show MediaFileInfo;
-import '../utils/codec_utils.dart';
 import '../media/media_server_client.dart';
 import '../services/device_performance.dart';
 import '../utils/content_utils.dart';
@@ -123,7 +121,7 @@ class TvSpotlightBackground extends StatelessWidget {
             if (media != null && showInfo)
               Positioned(
                 left: contentLeft ?? TvLayoutConstants.horizontalInset,
-                right: MediaQuery.sizeOf(context).width * 0.43,
+                right: MediaQuery.sizeOf(context).width * (shallowHome ? 0.36 : 0.43),
                 top: contentTop,
                 bottom: contentBottom,
                 // The info block still cross-fades via AnimatedSwitcher, but its
@@ -145,10 +143,10 @@ class TvSpotlightBackground extends StatelessWidget {
                         }
 
                         return Align(
-                          alignment: .bottomLeft,
+                          alignment: shallowHome ? Alignment.topLeft : Alignment.bottomLeft,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            alignment: .bottomLeft,
+                            alignment: shallowHome ? Alignment.topLeft : Alignment.bottomLeft,
                             child: SizedBox(
                               width: constraints.maxWidth,
                               child: _buildInfo(context, media, constraints.maxWidth),
@@ -221,17 +219,22 @@ class TvSpotlightBackground extends StatelessWidget {
         if (shallowHome) _buildTitle(context, title) else _buildLogoOrTitle(context, media, title, width),
         SizedBox(height: _sectionGap(scale)),
         _buildMetadataLine(context, media),
-        if (shallowHome) ..._buildHomeDetails(context, media),
+        if (shallowHome && media.isEpisode && (media.title?.isNotEmpty ?? false)) ...[
+          SizedBox(height: _sectionGap(scale)),
+          Text(media.title!, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: _metadataFontSize(scale), fontWeight: FontWeight.w600,
+              color: colorScheme.onSurface)),
+        ],
         if (summary != null && summary.isNotEmpty) ...[
           SizedBox(height: _sectionGap(scale)),
           Text(
             summary,
-            maxLines: shallowHome ? 4 : compact ? 3 : 4,
+            maxLines: shallowHome ? 5 : compact ? 3 : 4,
             overflow: .ellipsis,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              color: colorScheme.onSurface.withValues(alpha: 0.78),
+              color: colorScheme.onSurface.withValues(alpha: shallowHome ? 0.95 : 0.78),
               fontSize: _summaryFontSize(scale),
-              height: compact ? 1.34 : 1.45,
+              height: shallowHome ? 1.25 : compact ? 1.34 : 1.45,
             ),
           ),
         ] else if (!shallowHome && shouldHideSpoiler && media.isEpisode) ...[
@@ -243,110 +246,29 @@ class TvSpotlightBackground extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               color: colorScheme.onSurface.withValues(alpha: 0.72),
               fontSize: _summaryFontSize(scale),
-              height: compact ? 1.34 : 1.45,
+              height: shallowHome ? 1.25 : compact ? 1.34 : 1.45,
             ),
           ),
         ],
+        if (shallowHome) _buildHomeCredits(context, media),
       ],
     );
   }
 
-  /// Use the metadata already carried by home hubs: no request on every
-  /// remote keypress, and no assumption about a version that has not been picked.
-  List<Widget> _buildHomeDetails(BuildContext context, MediaItem media) {
-    final scale = _scale(context);
-    final colors = Theme.of(context).colorScheme;
-    final detailStyle = TextStyle(
-      color: colors.onSurface.withValues(alpha: 0.90),
-      fontSize: 17 * scale,
-      fontWeight: FontWeight.w500,
-    );
-    final details = <Widget>[];
-    void addLine(String text) {
-      if (text.trim().isEmpty) return;
-      details.add(SizedBox(height: 4 * scale));
-      details.add(Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: detailStyle));
-    }
-
-    if (media.isEpisode) addLine(media.title ?? '');
-    final duration = media.durationMs ?? 0;
-    final offset = media.viewOffsetMs ?? 0;
-    if (duration > 0 && offset > 0 && offset < duration) {
-      final progress = offset / duration;
-      final remainingMinutes = ((duration - offset) / 60000).ceil();
-      details.add(SizedBox(height: 5 * scale));
-      details.add(Row(
-        children: [
-          SizedBox(
-            width: 112 * scale,
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 3 * scale,
-              color: colors.primary,
-              backgroundColor: colors.onSurface.withValues(alpha: 0.20),
-            ),
-          ),
-          SizedBox(width: 9 * scale),
-          Flexible(child: Text('${(progress * 100).round()}% watched  ·  $remainingMinutes min remaining',
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: detailStyle)),
-        ],
-      ));
-    }
-    final facts = <String>[];
-    final versions = media.mediaVersions;
-    final fileVersions = homeFileInfo?.versions;
-    if (fileVersions != null && fileVersions.isNotEmpty) {
-      for (final version in fileVersions.take(2)) {
-        final streams = version.parts.expand((part) => part.streams);
-        final ranges = streams.where((stream) => stream.kind == MediaStreamKind.video)
-            .map((stream) => stream.videoRange.label).whereType<String>().toSet();
-        final audio = version.audioCodec;
-        final video = version.videoCodec;
-        final resolution = version.resolutionFormatted;
-        final fps = version.videoFrameRateLabel;
-        final channels = CodecUtils.formatAudioChannels(version.audioChannels);
-        final audioLabel = audio == null ? null :
-            [CodecUtils.formatAudioCodec(audio, profile: version.audioProfile), if (channels != null) channels].join(' ');
-        final format = <String>[
-          if (fileVersions.length > 1) 'Version ${fileVersions.indexOf(version) + 1}',
-          if (resolution != null) resolution,
-          if (video != null) CodecUtils.formatVideoCodec(video),
-          ...ranges,
-          if (fps != null) fps,
-          if (audioLabel != null) audioLabel,
-          if (version.bitrateFormatted != null) version.bitrateFormatted!,
-        ];
-        addLine(format.join('  ·  '));
-      }
-      if (fileVersions.length > 2) facts.add('${fileVersions.length} versions available');
-    } else if (versions != null && versions.length == 1) {
-      final version = versions.single;
-      final streams = version.parts.expand((part) => part.streams).toList();
-      final video = streams.where((stream) => stream.kind == MediaStreamKind.video);
-      final audio = streams.where((stream) => stream.kind == MediaStreamKind.audio).toList();
-      facts.add(version.displayLabel);
-      if (video.any((stream) => stream.dolbyVision)) {
-        facts.add('Dolby Vision');
-      } else if (video.any((stream) => stream.hdr)) {
-        facts.add('HDR');
-      }
-      if (audio.isNotEmpty) {
-        final track = audio.firstWhere((stream) => stream.selected,
-          orElse: () => audio.firstWhere((stream) => stream.isDefault, orElse: () => audio.first));
-        final codec = track.codec;
-        if (codec != null && codec.isNotEmpty) facts.add(codec.toUpperCase());
-      }
-    } else if (versions != null && versions.length > 1) {
-      facts.add('${versions.length} versions');
-    }
-    final genres = homeMetadata?.genres ?? media.genres;
-    if (genres != null && genres.isNotEmpty) facts.addAll(genres.take(2));
-    if (facts.isNotEmpty) addLine(facts.join('  ·  '));
+  Widget _buildHomeCredits(BuildContext context, MediaItem media) {
     final directors = homeMetadata?.directors ?? media.directors;
     final cast = homeMetadata?.roles ?? media.roles;
-    if (directors != null && directors.isNotEmpty) addLine('Director: ${directors.take(2).join(', ')}');
-    if (cast != null && cast.isNotEmpty) addLine('Cast: ${cast.take(3).map((role) => role.tag).join(', ')}');
-    return details;
+    final credits = [
+      if (directors != null && directors.isNotEmpty) 'Director: ${directors.first}',
+      if (cast != null && cast.isNotEmpty) 'Cast: ${cast.take(3).map((role) => role.tag).join(', ')}',
+    ];
+    if (credits.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: 6 * _scale(context)),
+      child: Text(credits.join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 15 * _scale(context),
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82))),
+    );
   }
 
   /// The logo is contained within its slot; the title fallback gets
@@ -455,6 +377,12 @@ class TvSpotlightBackground extends StatelessWidget {
     // Hub listings carry the scalar rating pair, so the dashboard spotlight
     // shows every score the shelf request already returned — no per-item
     // hydration to lengthen it.
+    if (shallowHome) {
+      final genres = homeMetadata?.genres ?? media.genres;
+      if (genres != null && genres.isNotEmpty) {
+        parts.add(MetadataLineText(genres.take(2).join(' · '), dropPriority: 3));
+      }
+    }
     final ratings = mediaRatingsFor(shallowHome ? homeMetadata ?? media : media);
     if (ratings.isNotEmpty) parts.add(MetadataLineRatings(ratings, dropPriority: 4));
     if (media.contentRating != null) {

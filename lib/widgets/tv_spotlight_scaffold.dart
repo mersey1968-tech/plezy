@@ -238,8 +238,7 @@ class _CatalogSpotlightBackgroundState extends State<_CatalogSpotlightBackground
       MediaFileInfo? fileInfo;
       try { metadata = await client.fetchItem(item.id); } catch (_) {}
       if (!mounted || generation != _detailGeneration) return;
-      try { fileInfo = await client.getFileInfo(item); } catch (_) {}
-      if (!mounted || generation != _detailGeneration) return;
+      // The home spotlight prioritizes synopsis and credits, not file probes.
       if (metadata != null || fileInfo != null) {
         if (_detailCache.length >= 32) _detailCache.remove(_detailCache.keys.first);
         _detailCache[key] = (metadata: metadata, fileInfo: fileInfo);

@@ -874,12 +874,6 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           // TV only: a fullscreen leanback app hides the system clock, while a
           // phone status bar and a desktop menu bar already show one.
           if (PlatformDetector.isTV()) ...[
-            Builder(builder: (context) {
-              final size = View.of(context).physicalSize;
-              return Text('GUI ${size.width.round()} × ${size.height.round()}',
-                style: TextStyle(fontSize: 12, color: foregroundColor.withValues(alpha: 0.8)));
-            }),
-            const SizedBox(width: 12),
             SystemClock(
               style: Theme.of(context).textTheme.titleMedium?.copyWith(color: foregroundColor, fontWeight: .w500),
             ),
@@ -904,7 +898,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 onNavigateDown: _focusContentFromAppBar,
                 actions: [
                   FocusableAction(icon: Symbols.refresh_rounded, iconColor: foregroundColor, onPressed: manualRefresh),
-                  // Watch Together
+                  // Watch Together: keep inactive utility controls off the TV home.
+                  if (!PlatformDetector.isTV() || watchTogether.isInSession)
                   FocusableAction(
                     onPressed: openWatchTogether,
                     child: Stack(
@@ -942,6 +937,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                     ),
                   ),
                   // Companion Remote
+                  if (!PlatformDetector.isTV() || companionRemote.isConnected)
                   FocusableAction(
                     onPressed: openCompanionRemote,
                     child: Stack(
