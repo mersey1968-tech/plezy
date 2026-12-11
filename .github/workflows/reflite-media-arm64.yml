@@ -48,12 +48,33 @@ jobs:
         run: flutter pub get --enforce-lockfile --no-example
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+      - name: Sign APK with permanent Reflite release certificate
+        shell: bash
+        env:
+          REFLITE_SIGNING_BUNDLE: ${{ secrets.REFLITE_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$REFLITE_SIGNING_BUNDLE" ]]; then
+            echo '::error::Configure REFLITE_SIGNING_BUNDLE in repository Actions secrets. Refusing to publish an APK with a new signing certificate.'
+            exit 1
+          fi
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/reflite-sign.XXXXXX")"
+          trap 'rm -rf "$signing_dir"' EXIT
+          printf '%s' "$REFLITE_SIGNING_BUNDLE" | base64 --decode > "$signing_dir/bundle.zip"
+          unset REFLITE_SIGNING_BUNDLE
+          unzip -q "$signing_dir/bundle.zip" -d "$signing_dir"
+          rm -f "$signing_dir/bundle.zip"
+          mkdir -p dist
+          signer="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          "$signer" sign --ks "$signing_dir/reflite-media.p12" --ks-type PKCS12 --ks-key-alias reflite-media --ks-pass "file:$signing_dir/password.txt" --key-pass "file:$signing_dir/password.txt" --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false --out dist/Reflite-Media-ARM64.apk build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          "$signer" verify --print-certs dist/Reflite-Media-ARM64.apk | tee "$RUNNER_TEMP/reflite-cert.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f6e9bb2c86958283f47d5c3465a028279513fd8cbbe580399d0a99b13f5fed37' "$RUNNER_TEMP/reflite-cert.txt"
       - name: Verify installable APK
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/Reflite-Media-ARM64.apk
           "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose dist/Reflite-Media-ARM64.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Media-ARM64.apk | tee /tmp/reflite-apk.txt
           grep -F "package: name='com.rc0.media'" /tmp/reflite-apk.txt
