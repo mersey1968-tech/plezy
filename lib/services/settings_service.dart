@@ -953,7 +953,7 @@ class SettingsService extends BaseSharedPreferencesService {
   static final downmixCenterBoost = IntPref('downmix_center_boost', transform: (v) => v.clamp(0, 12));
   // mpv's sub-pos range: values above 100 move subtitles further down than
   // their default bottom margin (#2331). ExoPlayer still caps at 100.
-  static final subtitlePosition = IntPref('subtitle_position', defaultValue: 100, transform: (v) => v.clamp(0, 150));
+  static final subtitlePosition = IntPref('subtitle_position', defaultValue: 94, transform: (v) => v.clamp(0, 150));
   static final defaultPlaybackSpeed = DoublePref(
     'default_playback_speed',
     defaultValue: 1.0,
