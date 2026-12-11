@@ -15,8 +15,8 @@ class BufferRangePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const trackHeight = 8.0;
-    const gapWidth = 4.0;
+    const trackHeight = 3.0;
+    const gapWidth = 2.0;
     final radius = trackHeight / 2;
     final y = (size.height - trackHeight) / 2;
 

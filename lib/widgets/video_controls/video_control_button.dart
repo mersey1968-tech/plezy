@@ -61,7 +61,7 @@ class VideoControlButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.color,
-    this.iconSize = 24,
+    this.iconSize = 18,
     this.tooltip,
     this.label,
     this.semanticLabel,
@@ -86,7 +86,9 @@ class VideoControlButton extends StatelessWidget {
             iconSize: iconSize,
             onPressed: onPressed,
             tooltip: tooltip,
-            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            padding: const EdgeInsets.all(3),
+            visualDensity: VisualDensity.compact,
           )
         : Material(
             type: MaterialType.transparency,
@@ -94,9 +96,9 @@ class VideoControlButton extends StatelessWidget {
               onTap: onPressed,
               customBorder: const StadiumBorder(),
               child: SizedBox(
-                height: 40,
+                height: 28,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -108,7 +110,7 @@ class VideoControlButton extends StatelessWidget {
                           maxLines: 1,
                           softWrap: false,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: iconColor, fontSize: 14, fontWeight: FontWeight.w600),
+                          style: TextStyle(color: iconColor, fontSize: 11, fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],

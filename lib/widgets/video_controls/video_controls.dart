@@ -1333,12 +1333,12 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                                                     begin: Alignment.topCenter,
                                                     end: Alignment.bottomCenter,
                                                     colors: [
-                                                      Colors.black.withValues(alpha: 0.7),
+                                                      Colors.black.withValues(alpha: 0.42),
                                                       Colors.transparent,
                                                       Colors.transparent,
-                                                      Colors.black.withValues(alpha: 0.7),
+                                                      Colors.black.withValues(alpha: 0.42),
                                                     ],
-                                                    stops: const [0.0, 0.2, 0.8, 1.0],
+                                                    stops: const [0.0, 0.08, 0.92, 1.0],
                                                   )
                                                 : const LinearGradient(colors: [Colors.black, Colors.black]),
                                             child: child,

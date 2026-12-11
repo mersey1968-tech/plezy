@@ -723,8 +723,10 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
 
   Widget _buildBottomControlsContent(BuildContext _, {required bool hasFrame}) {
     final canInteract = _canControl && hasFrame;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+    return FractionallySizedBox(
+      widthFactor: PlatformDetector.isTV() ? 0.72 : 1.0,
+      child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Column(
         children: [
           if (_isLive && widget.captureBuffer != null) ...[
@@ -820,7 +822,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                         focusNode: _playPauseFocusNode,
                         index: 3,
                         icon: isPlaying ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
-                        iconSize: 24,
+                        iconSize: 20,
                         onPressed: _canControl ? widget.onPlayPause : null,
                         semanticLabel: isPlaying ? t.videoControls.pauseButton : t.videoControls.playButton,
                       );
@@ -906,7 +908,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                         final text = t.videoControls.endsAt(
                           time: formatClockTime(finishTime, is24Hour: MediaQuery.alwaysUse24HourFormatOf(context)),
                         );
-                        const style = TextStyle(color: Colors.white70, fontSize: 13);
+                        const style = TextStyle(color: Colors.white70, fontSize: 10);
 
                         return Padding(
                           padding: const EdgeInsets.only(left: 8),
@@ -953,6 +955,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -975,7 +978,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     required VoidCallback? onPressed,
     required String semanticLabel,
     Color color = Colors.white,
-    double iconSize = 20,
+    double iconSize = 17,
     String? tooltip,
     String? label,
   }) {

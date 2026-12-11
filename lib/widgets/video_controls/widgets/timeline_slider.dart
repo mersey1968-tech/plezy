@@ -88,7 +88,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
   // Must match the slider track inset: max(overlayRadius, thumbRadius)
   static const _sliderPadding = 0.0;
 
-  static const _thumbWidth = 160.0;
+  static const _thumbWidth = 96.0;
 
   @override
   void dispose() {
@@ -237,15 +237,15 @@ class _TimelineSliderState extends State<TimelineSlider> {
     final resolvedFrame = frame ?? widget.thumbnailDataBuilder?.call(time);
     final hasThumbnail = resolvedFrame != null;
 
-    final tooltipWidth = hasThumbnail ? _thumbWidth : 64.0;
-    final tooltipHeight = hasThumbnail ? _thumbWidth / resolvedFrame.aspectRatio : 26.0;
+    final tooltipWidth = hasThumbnail ? _thumbWidth : 48.0;
+    final tooltipHeight = hasThumbnail ? _thumbWidth / resolvedFrame.aspectRatio : 18.0;
     final tooltipTop = -(tooltipHeight + 2.0);
 
     // Center tooltip on cursor, clamped so it stays within the slider bounds
     final left = (pixelX - tooltipWidth / 2).clamp(0.0, (sliderWidth - tooltipWidth).clamp(0.0, double.infinity));
 
     final timeLabel = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.6),
         borderRadius: const BorderRadius.all(Radius.circular(4)),
@@ -254,7 +254,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
         formatDurationTimestamp(time),
         style: const TextStyle(
           color: Colors.white,
-          fontSize: 12,
+          fontSize: 10,
           height: 1.0,
           fontFeatures: [FontFeature.tabularFigures()],
         ),
@@ -367,7 +367,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
                 child: IgnorePointer(
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
-                      trackHeight: 8,
+                      trackHeight: 3,
                       trackGap: 0,
                       padding: .zero,
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),
@@ -377,7 +377,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
                       // an unfocused timeline in D-pad mode shows none.
                       thumbShape: showFocus ? const _FocusKnobThumbShape() : null,
                       thumbSize: WidgetStatePropertyAll(
-                        (!isKeyboardMode || _isFocused) ? const Size(4, 20) : Size.zero,
+                        (!isKeyboardMode || _isFocused) ? const Size(2, 10) : Size.zero,
                       ),
                     ),
                     child: Slider(
@@ -437,7 +437,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
           _updateHoverPosition(event.localPosition.dx, trackWidth, durationMs);
         },
         onExit: (_) => _clearHoverPosition(),
-        child: slider,
+        child: SizedBox(height: 22, child: slider),
       ),
     );
   }
