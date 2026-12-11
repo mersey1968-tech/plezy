@@ -234,7 +234,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   void _focusTopActions() {
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
-    if (PlatformDetector.isTV()) { _cinematicHomeKey.currentState?.focusNavigation(); return; }
+    if (PlatformDetector.isTV()) { _navigateToSidebar(); return; }
     final actionBar = _actionBarKey.currentState;
     if (actionBar != null) {
       actionBar.requestFocusOnFirst();
@@ -1018,10 +1018,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         clientFor: _getMediaClientForItem,
         onOpen: (item, direct) { unawaited(navigateToMediaItem(context, item, playDirectly: direct, onRefresh: _discover.updateItem)); },
         onPlay: (item) { navigateToVideoPlayer(context, metadata: item); },
-        onMovies: () => scope?.openMovies?.call(),
-        onShows: () => scope?.openShows?.call(),
-        onSearch: () => scope?.openSearch?.call(),
-        onSettings: () => scope?.openSettings?.call(),
+        onSidebar: () => scope?.focusSidebar(),
         onRefresh: manualRefresh,
         loading: _isLoading || _areHubsLoading,
         error: _errorMessage,

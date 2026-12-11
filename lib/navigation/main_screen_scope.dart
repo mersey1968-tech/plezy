@@ -28,7 +28,6 @@ class MainScreenFocusScope extends InheritedModel<MainScreenScopeAspect> {
   final double? viewportWidth;
   final void Function(String libraryGlobalKey)? selectLibrary;
   final VoidCallback? openSettings;
-  final VoidCallback? openMovies, openShows, openSearch;
 
   const MainScreenFocusScope({
     super.key,
@@ -40,9 +39,6 @@ class MainScreenFocusScope extends InheritedModel<MainScreenScopeAspect> {
     this.viewportWidth,
     this.selectLibrary,
     this.openSettings,
-    this.openMovies,
-    this.openShows,
-    this.openSearch,
     required super.child,
   });
 
