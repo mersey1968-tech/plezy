@@ -133,6 +133,13 @@ class AppearanceSettingsScreen extends StatelessWidget {
         SettingsGroup(
           title: t.settings.navigation,
           children: [
+            if (!PlatformDetector.isAppleTV())
+              SettingSwitchTile(
+                pref: SettingsService.showDownloadsTab,
+                icon: Symbols.download_rounded,
+                title: 'Show Downloads in menu',
+                subtitle: 'Keep the Downloads tab visible while online.',
+              ),
             if (PlatformDetector.shouldUseSideNavigation(context))
               SettingSwitchTile(
                 pref: SettingsService.alwaysKeepSidebarOpen,

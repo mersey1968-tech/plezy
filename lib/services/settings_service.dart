@@ -887,6 +887,7 @@ class SettingsService extends BaseSharedPreferencesService {
   /// at all. UI-only: catalog sources stay connected so watchlist surfaces
   /// keep working while the tab is hidden.
   static const showExploreTab = _DisabledExplorePref();
+  static const showDownloadsTab = BoolPref('show_downloads_tab', defaultValue: false);
   static const alwaysKeepSidebarOpen = BoolPref('always_keep_sidebar_open');
 
   /// Sidebar Libraries section expansion. Persisted so a collapsed section
@@ -1552,6 +1553,7 @@ class SettingsService extends BaseSharedPreferencesService {
     useExoPlayer,
     startupSection,
     showExploreTab,
+    showDownloadsTab,
     alwaysKeepSidebarOpen,
     librariesSectionExpanded,
     showUnwatchedCount,
