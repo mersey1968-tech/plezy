@@ -303,7 +303,7 @@ android {
   }
 
   defaultConfig {
-    applicationId = "com.rc0.media.uitest"
+    applicationId = "com.rc0.media"
     minSdk = 25 // Fire OS 6.x (API 25); the mpv-android AAR shares the same floor
     targetSdk = flutter.targetSdkVersion
     versionCode = flutter.versionCode
