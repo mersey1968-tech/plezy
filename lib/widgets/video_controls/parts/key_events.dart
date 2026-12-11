@@ -53,6 +53,15 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
   /// not a request to start navigating.
   void _activatePlayerSurfaceSelect(KeyEvent event) {
     final requestFocus = eventRequestsFocusNavigation(event, focused: _focusNode);
+    // Shield OK first reveals the OSD without altering playback. Once
+    // visible, the surface toggles playback; deliberately focused OSD
+    // buttons retain their own actions (including Skip Credits).
+    if (PlatformDetector.isTV()) {
+      final wasVisible = _showControls;
+      _showControlsWithFocus(requestFocus: true);
+      if (wasVisible && widget.canControl) unawaited(_playOrPause());
+      return;
+    }
     if (!widget.canControl) {
       _showControlsWithFocus(requestFocus: requestFocus);
       return;
@@ -294,6 +303,11 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
     }
 
     final key = event.logicalKey;
+    // Remote OK is distinct from a dedicated media play/pause key, even
+    // if a custom keyboard binding happens to assign Select to transport.
+    if (PlatformDetector.isTV() && key.isSelectKey && _focusNode.hasPrimaryFocus) {
+      return handleOneShotSelect(event, () => _activatePlayerSurfaceSelect(event));
+    }
     final transportCommand = _transportCommandFor(event);
 
     // Always consume transport keys to prevent propagation to background routes.

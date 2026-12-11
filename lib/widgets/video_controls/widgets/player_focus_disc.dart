@@ -63,7 +63,7 @@ class PlayerFocusDisc extends StatelessWidget {
 const BoxShadow playerFocusShadow = BoxShadow(color: Color(0x59000000), blurRadius: 14, offset: Offset(0, 4));
 
 /// Radius of the knob a focused timeline shows in place of its handle.
-const double playerFocusKnobRadius = 5;
+const double playerFocusKnobRadius = 7;
 
 /// Paints the focused-timeline knob: a white disc with the same shadow as
 /// [PlayerFocusDisc], shared by the VOD slider thumb and the live-TV painter.
