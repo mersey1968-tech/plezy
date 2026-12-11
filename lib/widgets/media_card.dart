@@ -644,6 +644,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
       knownWidth: knownWidth,
       knownHeight: knownHeight,
       artworkDim: widget.artworkDim,
+      preferContinueWatchingFrame: widget.isInContinueWatching && PlatformDetector.isTV(),
     );
     final overlays = <Widget>[
       if (item is MediaItem && _showsWatchedIndicator(item)) WatchedIndicator(item: item),
@@ -1101,6 +1102,7 @@ Widget _buildPosterImage(
   double? knownWidth,
   double? knownHeight,
   Animation<double>? artworkDim,
+  bool preferContinueWatchingFrame = false,
 }) {
   if (item is MediaPlaylist) {
     return OptimizedMediaImage(
@@ -1116,11 +1118,12 @@ Widget _buildPosterImage(
       artworkDim: artworkDim,
     );
   } else if (item is MediaItem) {
-    final EpisodePosterMode episodePosterMode =
-        episodePosterModeOverride ?? SettingsService.instance.read(SettingsService.episodePosterMode);
+    final EpisodePosterMode episodePosterMode = preferContinueWatchingFrame
+        ? EpisodePosterMode.episodeThumbnail
+        : episodePosterModeOverride ?? SettingsService.instance.read(SettingsService.episodePosterMode);
     final hideSpoilers = SettingsService.instance.read(SettingsService.hideSpoilers);
     final shouldBlur =
-        hideSpoilers && item.shouldHideSpoiler && episodePosterMode == EpisodePosterMode.episodeThumbnail;
+        !preferContinueWatchingFrame && hideSpoilers && item.shouldHideSpoiler && episodePosterMode == EpisodePosterMode.episodeThumbnail;
     // Catalog artwork is absolute provider URLs already sized by variant
     // selection, and may sit on a host only this device can reach — a LAN
     // Seerr image proxy (#2800). Load it directly: a fallback server's
@@ -1136,8 +1139,20 @@ Widget _buildPosterImage(
       CardShape.poster => ImageType.poster,
       null => MediaImageHelper.cardImageType(item, episodePosterMode, mixedHubContext: mixedHubContext),
     };
-    final defaultPosterUrl = item.posterThumb(mode: episodePosterMode, mixedHubContext: mixedHubContext);
-    final defaultFallbackUrl = item.posterThumbFallback(mode: episodePosterMode, mixedHubContext: mixedHubContext);
+    final requestedPosterUrl = item.posterThumb(mode: episodePosterMode, mixedHubContext: mixedHubContext || preferContinueWatchingFrame);
+    // Plex may supply inherited series or season art in a resume hub. Request
+    // the episode's own image directly instead of displaying that inherited poster.
+    final ownEpisodeFrame = preferContinueWatchingFrame && item is PlexMediaItem &&
+        item.kind == MediaKind.episode && item.id.isNotEmpty;
+    final suppliedEpisodeThumb = ownEpisodeFrame && requestedPosterUrl != null &&
+        requestedPosterUrl.isNotEmpty && requestedPosterUrl != item.parentThumbPath &&
+        requestedPosterUrl != item.grandparentThumbPath;
+    final defaultPosterUrl = ownEpisodeFrame && !suppliedEpisodeThumb
+        ? '/library/metadata/${Uri.encodeComponent(item.id)}/thumb'
+        : requestedPosterUrl;
+    final defaultFallbackUrl = preferContinueWatchingFrame && item.kind == MediaKind.episode
+        ? null
+        : item.posterThumbFallback(mode: episodePosterMode, mixedHubContext: mixedHubContext);
     final targetPx = knownWidth != null && knownWidth.isFinite && knownWidth > 0
         ? MediaImageHelper.artworkTargetPx(context, knownWidth, imageType: imageType)
         : null;
