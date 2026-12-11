@@ -114,7 +114,7 @@ class TvBrowseRailLayout {
   static const double homePosterScale = 1.00;
 
   static EpisodePosterMode homePosterModeForHub(MediaHub hub, EpisodePosterMode fallback) =>
-      hub.isContinueWatchingHub ? fallback : EpisodePosterMode.seriesPoster;
+      hub.isContinueWatchingHub ? EpisodePosterMode.episodeThumbnail : EpisodePosterMode.seriesPoster;
   static const double compactEpisodeThumbnailScale = compactTallPosterScale;
   static const double fullCardFocusScale = FocusTheme.fullCardFocusScale;
 
