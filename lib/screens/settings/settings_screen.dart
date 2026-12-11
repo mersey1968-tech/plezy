@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:plezy/widgets/app_icon.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../focus/focus_memory_tracker.dart';
@@ -754,6 +755,44 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
     );
   }
 
+  /// Android TV lacks DocumentsUI on many devices. Android exposes app-owned
+  /// directories on every mounted volume without broad storage permissions.
+  Future<String?> _selectTvDownloadVolume() async {
+    final directories = await getExternalStorageDirectories(type: StorageDirectory.downloads) ?? <Directory>[];
+    final writable = <Directory>[];
+    final seen = <String>{};
+    final storage = DownloadStorageService.instance;
+    for (final directory in directories) {
+      if (seen.add(directory.path) && await storage.isDirectoryWritable(directory)) {
+        writable.add(directory);
+      }
+    }
+    if (!mounted) return null;
+    if (writable.isEmpty) {
+      showErrorSnackBar(context, 'No writable download volumes found. Use the default location or connect a USB drive.');
+      return null;
+    }
+    return showScopedDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Choose download storage'),
+        content: const Text('Select a writable app folder. Android TV restricts access to other folders. Files in these folders are removed if the app is uninstalled.'),
+        actions: [
+          for (var i = 0; i < writable.length; i++)
+            DialogActionButton(
+              autofocus: i == 0,
+              onPressed: () => Navigator.pop(dialogContext, writable[i].path),
+              label: writable[i].path.startsWith('/storage/emulated/') ||
+                      writable[i].path.startsWith('/sdcard/')
+                  ? 'Internal shared storage'
+                  : 'Storage: ${writable[i].path.split('/').where((p) => p.isNotEmpty).take(2).join('/')}',
+            ),
+          DialogActionButton(onPressed: () => Navigator.pop(dialogContext), label: t.common.cancel),
+        ],
+      ),
+    );
+  }
+
   Future<bool> _selectDownloadLocation() async {
     final changed = await guardSettingsOperation<bool, DownloadStorageException>(
       context,
@@ -764,13 +803,13 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
 
         if (Platform.isAndroid) {
           final safStorage = SafStorageService.instance;
-          if (!safStorage.supportsDirectoryPicker) {
-            showErrorSnackBar(context, t.settings.downloadLocationPickerUnavailable);
-            return false;
+          if (safStorage.supportsDirectoryPicker) {
+            selectedPath = await safStorage.pickDirectory();
+            if (selectedPath != null) pathType = 'saf';
+          } else {
+            selectedPath = await _selectTvDownloadVolume();
           }
-          selectedPath = await safStorage.pickDirectory();
           if (!mounted) return false;
-          if (selectedPath != null) pathType = 'saf';
         } else {
           selectedPath = await FilePickerService.instance.getDirectoryPath(dialogTitle: t.settings.selectFolder);
           if (!mounted) return false;
