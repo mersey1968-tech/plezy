@@ -149,7 +149,7 @@ class VideoTimelineBar extends StatelessWidget {
 
   static const _timestampStyle = TextStyle(
     color: Colors.white,
-    fontSize: 14,
+    fontSize: 12,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 

@@ -56,7 +56,7 @@ class VideoControlsHeader extends StatelessWidget {
     return Row(
       children: [
         AppBarBackButton(style: BackButtonStyle.video, onPressed: onBack ?? () => Navigator.of(context).pop(true)),
-        const SizedBox(width: 16),
+        const SizedBox(width: 10),
         Expanded(
           child: style == VideoHeaderStyle.singleLine
               ? _buildSingleLineTitle(itemTitle)
@@ -79,7 +79,7 @@ class VideoControlsHeader extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.only(right: 8),
             child: SystemClock(
-              style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: .w500),
+              style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: .w500),
             ),
           ),
         ?trailing,
@@ -100,7 +100,7 @@ class VideoControlsHeader extends StatelessWidget {
 
     return Text(
       toBulletedString(parts),
-      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: .w500),
+      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: .w500),
       maxLines: 1,
       overflow: .ellipsis,
     );
@@ -124,14 +124,14 @@ class VideoControlsHeader extends StatelessWidget {
       children: [
         Text(
           metadata.grandparentTitle ?? itemTitle,
-          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: .bold),
+          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: .bold),
           maxLines: 1,
           overflow: .ellipsis,
         ),
         if (secondLineParts.isNotEmpty)
           Text(
             toBulletedString(secondLineParts),
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
             maxLines: 1,
             overflow: .ellipsis,
           ),

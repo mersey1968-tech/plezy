@@ -337,9 +337,9 @@ class VideoPlayerPlayNextOverlay extends StatelessWidget {
       backdrop: backdrop,
       children: [
         // Clear region that keeps the still visible above the scrimmed text.
-        if (backdrop != null) const SizedBox(height: 110),
+        if (backdrop != null) const SizedBox(height: 42),
         _PlayNextEpisodeHeader(episode: episode),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         _VideoPlayerPromptActions(
           cancelLabel: t.common.cancel,
           cancelFocusNode: cancelFocusNode,
@@ -356,7 +356,7 @@ class VideoPlayerPlayNextOverlay extends StatelessWidget {
                   children: [
                     Text('$countdown'),
                     const SizedBox(width: 4),
-                    const AppIcon(Symbols.play_arrow_rounded, fill: 1, size: 18),
+                    const AppIcon(Symbols.play_arrow_rounded, fill: 1, size: 14),
                   ],
                 );
               },
@@ -425,7 +425,7 @@ class _PlayNextEpisodeHeader extends StatelessWidget {
                     children: [
                       Text(
                         t.videoControls.nextEpisode,
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12, fontWeight: .w500),
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 11, fontWeight: .w500),
                       ),
                       if (isShuffleActive) ...[
                         const SizedBox(width: 4),
@@ -439,15 +439,15 @@ class _PlayNextEpisodeHeader extends StatelessWidget {
               if (episode.parentIndex != null && episode.index != null)
                 Text(
                   'S${episode.parentIndex} E${episode.index} · ${episode.title}',
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: .w600),
-                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
+                  maxLines: 1,
                   overflow: .ellipsis,
                 )
               else
                 Text(
                   episode.title!,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: .w600),
-                  maxLines: 2,
+                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
+                  maxLines: 1,
                   overflow: .ellipsis,
                 ),
             ],
@@ -593,13 +593,15 @@ class _VideoPlayerPromptActions extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white,
                 side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                minimumSize: const Size(0, 30),
+                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
               ),
               child: Text(cancelLabel),
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 5),
         Expanded(
           child: FocusableButton(
             focusNode: confirmFocusNode,
@@ -614,7 +616,9 @@ class _VideoPlayerPromptActions extends StatelessWidget {
               style: FilledButton.styleFrom(
                 backgroundColor: Colors.white,
                 foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                minimumSize: const Size(0, 30),
+                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
               ),
               child: Row(mainAxisAlignment: .center, children: confirmChildren),
             ),
@@ -639,8 +643,8 @@ class _VideoPlayerPromptPosition extends StatelessWidget {
         return AnimatedPositioned(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
-          right: 24,
-          bottom: controlsShown ? 100 : 24,
+          right: 16,
+          bottom: controlsShown ? 100 : 16,
           child: child!,
         );
       },
@@ -659,16 +663,16 @@ class _VideoPlayerPromptCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final backdrop = this.backdrop;
-    final content = Padding(padding: const EdgeInsets.all(16), child: child);
+    final content = Padding(padding: const EdgeInsets.all(8), child: child);
     final decoration = BoxDecoration(
       color: Colors.black.withValues(alpha: 0.9),
-      borderRadius: const BorderRadius.all(Radius.circular(12)),
+      borderRadius: const BorderRadius.all(Radius.circular(7)),
     );
     if (backdrop == null) {
-      return Container(width: 320, decoration: decoration, child: content);
+      return Container(width: 224, decoration: decoration, child: content);
     }
     return Container(
-      width: 320,
+      width: 224,
       clipBehavior: Clip.antiAlias,
       decoration: decoration,
       child: Stack(

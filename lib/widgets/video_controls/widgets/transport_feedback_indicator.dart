@@ -32,10 +32,10 @@ class TransportFeedbackIndicator extends StatefulWidget {
   /// surface only needs to be big enough to keep the icon legible over bright
   /// picture rather than to look tappable.
   @visibleForTesting
-  static const double diameter = 72;
+  static const double diameter = 44;
 
   @visibleForTesting
-  static const double iconSize = 44;
+  static const double iconSize = 28;
 
   @override
   State<TransportFeedbackIndicator> createState() => _TransportFeedbackIndicatorState();

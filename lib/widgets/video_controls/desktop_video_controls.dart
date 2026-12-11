@@ -724,7 +724,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   Widget _buildBottomControlsContent(BuildContext _, {required bool hasFrame}) {
     final canInteract = _canControl && hasFrame;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Column(
         children: [
           if (_isLive && widget.captureBuffer != null) ...[
@@ -820,7 +820,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                         focusNode: _playPauseFocusNode,
                         index: 3,
                         icon: isPlaying ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
-                        iconSize: 32,
+                        iconSize: 24,
                         onPressed: _canControl ? widget.onPlayPause : null,
                         semanticLabel: isPlaying ? t.videoControls.pauseButton : t.videoControls.playButton,
                       );
@@ -975,7 +975,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     required VoidCallback? onPressed,
     required String semanticLabel,
     Color color = Colors.white,
-    double iconSize = 24,
+    double iconSize = 20,
     String? tooltip,
     String? label,
   }) {

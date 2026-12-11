@@ -1489,7 +1489,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                       curve: Curves.easeInOut,
                       right: 24,
                       bottom: () {
-                        if (!_showControls) return 24.0;
+                        if (!_showControls) return 16.0;
                         if (widget.chromeController.contentStripVisible) {
                           return 180.0;
                         }
