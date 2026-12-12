@@ -117,7 +117,7 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-Cinema.apk
           "$TOOLS/apksigner" verify --verbose dist/Reflite-Cinema.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Cinema.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.cinema' versionCode='$((2160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.cinema' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
           unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
           unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
