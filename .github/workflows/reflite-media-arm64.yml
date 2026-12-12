@@ -1,7 +1,7 @@
 name: Reflite Media ARM64 staging build
 on:
   push:
-    branches: [reflite-larger-gui-refined]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library]
   workflow_dispatch:
 permissions:
   contents: read
