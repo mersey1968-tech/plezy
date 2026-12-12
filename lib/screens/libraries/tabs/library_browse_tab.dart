@@ -1689,11 +1689,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   MediaItem? _cinematicSelection;
   bool get _cinematicEnabled => PlatformDetector.isTV() &&
-      SettingsService.instance.read(SettingsService.viewMode) == ViewMode.list &&
+      _selectedGrouping != 'folders' &&
       (widget.library.kind == MediaKind.movie || widget.library.kind == MediaKind.show);
 
   Widget _cinematicPreview() {
-    final item = _cinematicSelection ?? loadedItems[0];
+    final item = _cinematicSelection ?? loadedItems[0] ?? (loadedItems.isEmpty ? null : loadedItems.values.first);
     if (item == null) return const SizedBox.expand();
     final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
     final art = item.artPath ?? item.thumbPath;
@@ -2138,7 +2138,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   void _measureFirstListRowHeight() {
     if (!mounted) return;
-    if (SettingsService.instanceOrNull?.read(SettingsService.viewMode) != ViewMode.list) return;
+    if (!_cinematicEnabled && SettingsService.instanceOrNull?.read(SettingsService.viewMode) != ViewMode.list) return;
     final height = (gridItemFocusNodes[0]?.context?.findRenderObject() as RenderBox?)?.size.height;
     if (height == null || height <= 0) return;
     if ((_measuredListRowHeight ?? 0) == height) return;
@@ -2150,7 +2150,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   /// Builds either a sliver list or sliver grid based on the view mode
   Widget _buildItemsSliver(BuildContext context) {
     final svc = SettingsService.instance;
-    final viewMode = svc.read(SettingsService.viewMode);
+    final viewMode = _cinematicEnabled ? ViewMode.list : svc.read(SettingsService.viewMode);
     final libraryDensity = svc.read(SettingsService.libraryDensity);
     final episodePosterMode = svc.read(SettingsService.episodePosterMode);
     final fullCardLayout = PlatformDetector.isTV() && svc.read(SettingsService.tvFullCardLayout);
@@ -2325,6 +2325,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       item: item,
       focusNode: focusNode,
       disableScale: disableScale,
+      viewModeOverride: _cinematicEnabled ? ViewMode.list : null,
       onRefresh: updateItem,
       onNavigateUp: navigateUp,
       onNavigateDown: navigateDown,
