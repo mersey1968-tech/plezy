@@ -1687,6 +1687,35 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     });
   }
 
+  MediaItem? _cinematicSelection;
+  bool get _cinematicEnabled => PlatformDetector.isTV() &&
+      SettingsService.instance.read(SettingsService.viewMode) == ViewMode.list &&
+      (widget.library.kind == MediaKind.movie || widget.library.kind == MediaKind.show);
+
+  Widget _cinematicPreview() {
+    final item = _cinematicSelection ?? loadedItems[0];
+    if (item == null) return const SizedBox.expand();
+    final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
+    final art = item.artPath ?? item.thumbPath;
+    final url = client == null || art == null ? '' : MediaImageHelper.getOptimizedImageUrl(
+      client: client, thumbPath: art, maxWidth: 1280, maxHeight: 720,
+      pixelRatio: 1, imageType: MediaImageHelper.cardImageType(item, context.settingsRead(SettingsService.episodePosterMode)),
+    );
+    return ExcludeFocus(child: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 72, 48, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AspectRatio(aspectRatio: 16 / 9, child: url.isEmpty ? const SizedBox.shrink() :
+          Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1280, memHeight: 720),
+            fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+        const SizedBox(height: 16),
+        Text(item.displayTitle, style: Theme.of(context).textTheme.headlineMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+        if (item.isWatched) const Text('Watched'),
+        const SizedBox(height: 12),
+        Expanded(child: Text(item.summary ?? '', style: Theme.of(context).textTheme.bodyLarge, overflow: TextOverflow.fade)),
+      ]),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context); // Required for AutomaticKeepAliveClientMixin
@@ -1700,7 +1729,10 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
     return Stack(
       children: [
-        Positioned.fill(child: _buildScrollableContent()),
+        Positioned.fill(child: _cinematicEnabled ? Row(children: [
+          Expanded(flex: 4, child: _buildScrollableContent()),
+          Expanded(flex: 6, child: _cinematicPreview()),
+        ]) : _buildScrollableContent()),
         if (_shouldShowAlphaJumpBar)
           Positioned(
             top: overlayTopPadding,
@@ -2299,7 +2331,12 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onNavigateLeft: navigateLeft,
       onNavigateRight: navigateRight,
       onBack: widget.onBack,
-      onFocusChange: (hasFocus) => trackGridItemFocus(index, hasFocus),
+      onFocusChange: (hasFocus) {
+        trackGridItemFocus(index, hasFocus);
+        if (hasFocus && _cinematicEnabled && mounted && _cinematicSelection?.id != item.id) {
+          setState(() => _cinematicSelection = item);
+        }
+      },
       onListRefresh: _loadItems,
       fullBleedImage: fullBleedImage,
     );
