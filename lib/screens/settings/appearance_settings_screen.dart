@@ -17,6 +17,7 @@ import '../../widgets/settings_page.dart';
 import '../../widgets/settings_builder.dart';
 import '../../widgets/settings_section.dart';
 import 'app_icon_setting.dart';
+import 'cinematic_artwork_settings_screen.dart';
 import 'settings_utils.dart';
 import 'theme_settings_screen.dart';
 
@@ -54,6 +55,13 @@ class AppearanceSettingsScreen extends StatelessWidget {
             _densitySelector(),
             _gridSpacingSelector(),
             _episodePosterModeSelector(),
+            if (PlatformDetector.isTV())
+              SettingNavigationTile(
+                icon: Symbols.image_rounded,
+                title: 'Cinema artwork (TMDB)',
+                subtitle: 'Alternative movie backdrops; optional free API key',
+                destinationBuilder: _cinematicArtworkSettings,
+              ),
             SettingSwitchTile(
               pref: SettingsService.showEpisodeNumberOnCards,
               icon: Symbols.tag_rounded,
@@ -354,3 +362,5 @@ class AppearanceSettingsScreen extends StatelessWidget {
     ],
   );
 }
+
+Widget _cinematicArtworkSettings(BuildContext context) => const CinematicArtworkSettingsScreen();

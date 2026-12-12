@@ -35,6 +35,9 @@ library;
 /// Key holding the base64 `CredentialVault` AES-256 key.
 const String credentialVaultKeyPref = 'credential_vault_key_v1';
 
+/// User-supplied TMDB developer credential for optional cinema artwork.
+const String cinemaTmdbCredentialPref = 'cinema_tmdb_credential';
+
 /// Legacy single-slot Plex token, superseded by the connection registry.
 const String legacyPlexTokenPref = 'plex_token';
 
@@ -74,4 +77,4 @@ bool isSeerrSessionPrefKey(String key) => profileScopedCredentialBaseKey(key) ==
 /// Whether [key] holds a credential and must never be dropped or exported
 /// without an explicit, informed user decision.
 bool isSensitivePrefKey(String key) =>
-    key == credentialVaultKeyPref || key == legacyPlexTokenPref || profileScopedCredentialBaseKey(key) != null;
+    key == cinemaTmdbCredentialPref || key == credentialVaultKeyPref || key == legacyPlexTokenPref || profileScopedCredentialBaseKey(key) != null;
