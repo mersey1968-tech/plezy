@@ -57,6 +57,23 @@ jobs:
           done
       - name: Reconstruct exact Shining renderer and stage Android sources
         run: python3 scripts/stage_shining_renderer.py
+      - name: Set independent cinematic test application identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess
+          old = b'com.rc0.media'
+          new = b'com.rc0.cinema'
+          paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
+          for raw in paths:
+              if not raw: continue
+              p = pathlib.Path(raw.decode())
+              p.write_bytes(p.read_bytes().replace(old,new))
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite Cinema'))
+          assert 'applicationId = "com.rc0.cinema"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          assert 'com.rc0.media.' not in manifest.read_text()
+          PY
       - name: Resolve pinned dependencies
         run: flutter pub get --enforce-lockfile --no-example
       - name: Verify episode snapshot mapping
@@ -76,18 +93,18 @@ jobs:
           # for staging only; the permanent private key never enters GitHub.
           "$TOOLS/zipalign" -P 16 -f -v 4 "$INPUT" "$RUNNER_TEMP/reflite-aligned.apk"
           keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/reflite-staging.p12" -storepass staging-only -keypass staging-only -alias staging -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Reflite CI staging"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/Reflite-Media-ARM64.apk "$RUNNER_TEMP/reflite-aligned.apk"
-          "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-Media-ARM64.apk
-          "$TOOLS/apksigner" verify --verbose dist/Reflite-Media-ARM64.apk
-          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Media-ARM64.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.media'" /tmp/reflite-apk.txt
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/Reflite-Cinema.apk "$RUNNER_TEMP/reflite-aligned.apk"
+          "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-Cinema.apk
+          "$TOOLS/apksigner" verify --verbose dist/Reflite-Cinema.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Cinema.apk | tee /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.cinema'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
-          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
-          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
-          unzip -Z1 dist/Reflite-Media-ARM64.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
-          sha256sum dist/Reflite-Media-ARM64.apk
+          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          sha256sum dist/Reflite-Cinema.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Reflite-Media-Cinematic-Library-ARM64-staging
-          path: dist/Reflite-Media-ARM64.apk
+          name: Reflite-Cinema-ARM64-staging
+          path: dist/Reflite-Cinema.apk
           if-no-files-found: error
