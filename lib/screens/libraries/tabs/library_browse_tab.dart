@@ -1732,7 +1732,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 32, 56, 16),
       child: LayoutBuilder(builder: (context, bounds) {
-        final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, bounds.maxHeight * 0.43).toDouble();
+        final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, bounds.maxHeight * 0.38).toDouble();
         final summary = item.summary ?? '';
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (url.isNotEmpty) ...[
@@ -1762,7 +1762,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
                     controller: _cinematicSynopsisScroll,
                     primary: false,
                     padding: const EdgeInsets.only(right: 12),
-                    child: Text(summary, style: Theme.of(context).textTheme.bodyLarge),
+                    child: Text(summary, style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.25)),
                   ),
                 ),
               ),
