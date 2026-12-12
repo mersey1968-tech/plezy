@@ -31,6 +31,7 @@ import '../../services/media_list_playback_launcher.dart';
 import '../../services/storage_service.dart';
 import '../../mixins/refreshable.dart';
 import '../../i18n/strings.g.dart';
+import '../main_screen.dart';
 import 'library_server_label.dart';
 import 'state_messages.dart';
 import 'tabs/library_browse_tab.dart';
@@ -100,6 +101,10 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   final _toolbarMenuKey = GlobalKey<AppMenuButtonState<_LibrariesToolbarAction>>();
 
   List<LibraryTabType> _visibleTabs = LibraryTabType.values;
+  bool get _directBrowse => PlatformDetector.isTV() && _visibleTabs.length == 1 && _visibleTabs.first == LibraryTabType.browse;
+
+  bool _useDirectBrowse(MediaLibrary library) => PlatformDetector.isTV() &&
+      (library.kind == MediaKind.movie || library.kind == MediaKind.show);
   List<FocusNode> _tabFocusNodes = List.generate(
     LibraryTabType.values.length,
     (i) => FocusNode(debugLabel: 'tab_chip_${LibraryTabType.values[i].name}'),
@@ -137,6 +142,10 @@ class _LibrariesScreenState extends State<LibrariesScreen>
   @override
   void focusTabBar() {
     _resetOuterScroll();
+    if (_directBrowse) {
+      MainScreenFocusScope.focusSidebarOf(context);
+      return;
+    }
     super.focusTabBar();
   }
 
@@ -288,7 +297,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
     // the tab chip without suppressing, so that completion moves it on.
     if (awaitLoad && tabState is BaseLibraryTabState && tabState.isLoading) {
       _resetOuterScroll();
-      getTabChipFocusNode(tabController.index).requestFocus();
+      if (!_directBrowse) getTabChipFocusNode(tabController.index).requestFocus();
       return;
     }
     (tabState as dynamic).focusContentOrChrome();
@@ -521,7 +530,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
 
     // Update visible tabs and state in the same synchronous block so no
     // intermediate rebuild can see a mismatched controller/key pair.
-    _updateVisibleTabs(visibleLibraryTabs(selectedLibrary));
+    _updateVisibleTabs(_useDirectBrowse(selectedLibrary) ? [LibraryTabType.browse] : visibleLibraryTabs(selectedLibrary));
 
     _updateState(() {
       _selectedLibraryGlobalKey = libraryGlobalKey;
@@ -873,7 +882,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
         : null;
 
     final useSideNavigation = PlatformDetector.shouldUseSideNavigation(context);
-    final showMobileTabsRow = selectedLibrary != null && !useSideNavigation;
+    final showMobileTabsRow = selectedLibrary != null && !useSideNavigation && !_directBrowse;
     final currentTabIndex = _visibleTabs.isEmpty ? 0 : tabController.index.clamp(0, _visibleTabs.length - 1).toInt();
     final currentTabType = _visibleTabs.isEmpty ? null : _visibleTabs[currentTabIndex];
     final useTvRecommendedBackdrop = PlatformDetector.isTV() && currentTabType == LibraryTabType.recommended;
@@ -1077,7 +1086,7 @@ class _LibrariesScreenState extends State<LibrariesScreen>
               controller: _outerScrollController,
               floatHeaderSlivers: true,
               headerSliverBuilder: (context, innerBoxIsScrolled) => [
-                if (!useTvRecommendedBackdrop)
+                if (!useTvRecommendedBackdrop && !_directBrowse)
                   SliverOverlapAbsorber(
                     handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
                     sliver: appBar(floating: true),
