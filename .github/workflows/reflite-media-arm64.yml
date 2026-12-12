@@ -6,6 +6,26 @@ on:
 permissions:
   contents: read
 jobs:
+  signing-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Collect official Android signing verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          TOOLS="$SDK/build-tools/36.1.0"
+          test -s "$TOOLS/lib/apksigner.jar"
+          mkdir -p signing-tools
+          cp "$TOOLS/lib/apksigner.jar" signing-tools/
+          cp "$TOOLS/zipalign" signing-tools/
+          sha256sum signing-tools/* > signing-tools/checksums.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Android-official-signing-tools
+          path: signing-tools/
+          if-no-files-found: error
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -79,7 +99,7 @@ jobs:
       - name: Verify episode snapshot mapping
         run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Build ARM64 release-mode test APK
-        run: flutter build apk --release --target-platform android-arm64 --split-per-abi
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
       # Staging APK uses the runner key only. Re-sign locally with the private
       # permanent certificate before installation or distribution.
       - name: Verify staging APK
@@ -97,7 +117,7 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-Cinema.apk
           "$TOOLS/apksigner" verify --verbose dist/Reflite-Cinema.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Cinema.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.cinema'" /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.cinema' versionCode='$((2160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
           unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
           unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
