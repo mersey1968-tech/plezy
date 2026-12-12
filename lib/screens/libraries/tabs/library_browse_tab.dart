@@ -1883,6 +1883,10 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
             SizedBox(width: double.infinity, height: artHeight,
               child: CinematicArtwork(
                 url: url,
+                itemKey: item.globalKey,
+                imdbLookup: item.kind == MediaKind.movie && client != null
+                    ? () async => (await client.fetchExternalIds(item.id)).imdb
+                    : null,
                 active: widget.isActive && (ModalRoute.of(context)?.isCurrent ?? true),
                 fit: backdrop != null ? BoxFit.cover : BoxFit.contain,
               )),
