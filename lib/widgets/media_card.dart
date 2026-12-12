@@ -493,6 +493,7 @@ class MediaCardState extends State<MediaCard> with ContextMenuTapMixin<MediaCard
         ? _buildGridCard(context, item, localPosterPath, preserveDetailSemantics: preserveDetailSemantics)
         : _MediaCardList(
             item: item,
+            hideListSummary: widget.hideListSummary,
             onTap: () => _handleTap(context, item),
             onTapDown: storeTapPosition,
             onLongPress: showContextMenuFromTap,
@@ -765,9 +766,11 @@ class _MediaCardList extends StatelessWidget {
   final CardShape? cardShapeOverride;
   final bool enableDetailLinks;
   final CatalogItem? catalogItem;
+  final bool hideListSummary;
 
   const _MediaCardList({
     required this.item,
+    this.hideListSummary = false,
     required this.onTap,
     required this.onLongPress,
     this.onTapDown,
@@ -983,7 +986,7 @@ class _MediaCardList extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                     ],
-                    if (!widget.hideListSummary && !(item is MediaItem &&
+                    if (!hideListSummary && !(item is MediaItem &&
                             SettingsService.instance.read(SettingsService.hideSpoilers) &&
                             (item as MediaItem).shouldHideSpoiler) &&
                         _summary() != null) ...[
