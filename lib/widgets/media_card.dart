@@ -221,6 +221,7 @@ class MediaCard extends StatefulWidget {
   /// Pins the card to grid or list layout regardless of the user's
   /// [SettingsService.viewMode]; null follows the setting.
   final ViewMode? viewModeOverride;
+  final bool hideListSummary;
   final bool isInContinueWatching;
   final bool usesContinueWatchingAction;
   final String? collectionId; // The collection ID if displaying within a collection
@@ -260,6 +261,7 @@ class MediaCard extends StatefulWidget {
     this.onTap,
     this.onLongPress,
     this.viewModeOverride,
+    this.hideListSummary = false,
     this.isInContinueWatching = false,
     bool? usesContinueWatchingAction,
     this.collectionId,
@@ -981,7 +983,7 @@ class _MediaCardList extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                     ],
-                    if (!(item is MediaItem &&
+                    if (!widget.hideListSummary && !(item is MediaItem &&
                             SettingsService.instance.read(SettingsService.hideSpoilers) &&
                             (item as MediaItem).shouldHideSpoiler) &&
                         _summary() != null) ...[

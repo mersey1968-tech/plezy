@@ -31,6 +31,7 @@ class FocusableMediaCard extends StatefulWidget {
   /// Pins the inner [MediaCard] to grid or list layout; null follows the
   /// user's view-mode setting.
   final ViewMode? viewModeOverride;
+  final bool hideListSummary;
   final bool isInContinueWatching;
   final bool usesContinueWatchingAction;
   final String? collectionId;
@@ -96,6 +97,7 @@ class FocusableMediaCard extends StatefulWidget {
     this.onListRefresh,
     this.onTap,
     this.viewModeOverride,
+    this.hideListSummary = false,
     this.isInContinueWatching = false,
     bool? usesContinueWatchingAction,
     this.collectionId,
@@ -156,6 +158,7 @@ class _FocusableMediaCardState extends State<FocusableMediaCard> {
         onListRefresh: widget.onListRefresh,
         onTap: widget.onTap,
         viewModeOverride: widget.viewModeOverride,
+        hideListSummary: widget.hideListSummary,
         isInContinueWatching: widget.isInContinueWatching,
         usesContinueWatchingAction: widget.usesContinueWatchingAction,
         collectionId: widget.collectionId,

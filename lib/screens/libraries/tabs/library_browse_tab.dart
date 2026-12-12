@@ -466,6 +466,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     _filtersChipFocusNode.dispose();
     _sortChipFocusNode.dispose();
     _alphaJumpBarFocusNode.dispose();
+    _cinematicMetadataTimer?.cancel();
     _cinematicSynopsisFocus.dispose();
     _cinematicSynopsisScroll.dispose();
     _currentFirstVisibleIndex.dispose();
@@ -1692,6 +1693,41 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   MediaItem? _cinematicSelection;
   int _cinematicIndex = 0;
+  Timer? _cinematicMetadataTimer;
+  final _cinematicDetails = <String, MediaItem>{};
+
+  void _scheduleCinematicDetails(MediaItem item) {
+    _cinematicMetadataTimer?.cancel();
+    if (_cinematicDetails.containsKey(item.globalKey)) return;
+    _cinematicMetadataTimer = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted || _cinematicSelection?.globalKey != item.globalKey) return;
+      final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
+      if (client == null) return;
+      try {
+        final detail = await client.fetchItem(item.id);
+        if (!mounted || detail == null) return;
+        if (_cinematicDetails.length >= 128) _cinematicDetails.remove(_cinematicDetails.keys.first);
+        _cinematicDetails[item.globalKey] = detail;
+        if (_cinematicSelection?.globalKey == item.globalKey) setState(() {});
+      } catch (e) {
+        appLogger.d('Cinematic metadata fetch failed', error: e);
+      }
+    });
+  }
+
+  List<String> _cinematicRatings(MediaItem item, MediaItem? detail) {
+    final scores = <String, double>{};
+    for (final rating in [...?item.ratings, ...?detail?.ratings]) {
+      if (rating.value.isFinite && rating.value >= 0 && rating.value <= 10) {
+        scores[rating.source.toLowerCase()] = rating.value;
+      }
+    }
+    return [
+      if (scores['imdb'] case final v?) 'IMDb ${v.toStringAsFixed(1)}/10',
+      if (scores['rottentomatoescritic'] case final v?) 'RT Critics ${(v * 10).round()}%',
+      if (scores['rottentomatoesaudience'] case final v?) 'RT Audience ${(v * 10).round()}%',
+    ];
+  }
   final _cinematicSynopsisFocus = FocusNode(debugLabel: 'cinematic synopsis');
   final _cinematicSynopsisScroll = ScrollController();
 
@@ -1724,25 +1760,40 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     final item = _cinematicSelection ?? loadedItems[0] ?? (loadedItems.isEmpty ? null : loadedItems.values.first);
     if (item == null) return const SizedBox.expand();
     final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
-    final art = item.artPath ?? item.thumbPath;
+    final detail = _cinematicDetails[item.globalKey];
+    final backdrop = detail?.artPath ?? item.artPath;
+    final art = backdrop ?? detail?.thumbPath ?? item.thumbPath;
+    final ratings = _cinematicRatings(item, detail);
     final url = client == null || art == null ? '' : MediaImageHelper.getOptimizedImageUrl(
-      client: client, thumbPath: art, maxWidth: 1280, maxHeight: 720,
-      pixelRatio: 1, imageType: MediaImageHelper.cardImageType(item, context.settingsRead(SettingsService.episodePosterMode)),
+      client: client, thumbPath: art, maxWidth: 1920, maxHeight: 1080,
+      pixelRatio: 1, imageType: backdrop != null ? ImageType.art : ImageType.poster,
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 32, 56, 16),
+      padding: const EdgeInsets.fromLTRB(16, 20, 56, 12),
       child: LayoutBuilder(builder: (context, bounds) {
-        final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, bounds.maxHeight * 0.38).toDouble();
-        final summary = item.summary ?? '';
+        final summary = detail?.summary ?? item.summary ?? '';
+        final summaryStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.25);
+        final painter = TextPainter(text: TextSpan(text: summary, style: summaryStyle), textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context))
+          ..layout(maxWidth: (bounds.maxWidth - 24).clamp(1.0, double.infinity).toDouble());
+        final summaryHeight = painter.height;
+        painter.dispose();
+        final reserve = ratings.isEmpty ? 86.0 : 116.0;
+        final preferredHeight = (bounds.maxHeight - summaryHeight - reserve).clamp(bounds.maxHeight * 0.32, bounds.maxHeight * 0.56).toDouble();
+        final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, preferredHeight).toDouble();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (url.isNotEmpty) ...[
             SizedBox(width: double.infinity, height: artHeight,
-              child: Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1280, memHeight: 720),
-                fit: BoxFit.contain, alignment: Alignment.centerLeft, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+              child: Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1920, memHeight: 1080),
+                fit: backdrop != null ? BoxFit.cover : BoxFit.contain, alignment: Alignment.centerLeft, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
             const SizedBox(height: 10),
           ],
           Text(item.displayTitle, style: Theme.of(context).textTheme.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
-          if (item.isWatched) const Text('Watched'),
+          if (ratings.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Wrap(spacing: 14, runSpacing: 4, children: [
+              for (final rating in ratings) Text(rating, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+            ]),
+          ],
           const SizedBox(height: 8),
           Expanded(child: Focus(
             focusNode: _cinematicSynopsisFocus,
@@ -1762,15 +1813,12 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
                     controller: _cinematicSynopsisScroll,
                     primary: false,
                     padding: const EdgeInsets.only(right: 12),
-                    child: Text(summary, style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.25)),
+                    child: Text(summary, style: summaryStyle),
                   ),
                 ),
               ),
             ),
           )),
-          if (summary.isNotEmpty)
-            Text(_cinematicSynopsisFocus.hasFocus ? 'Up / Down to scroll · Left to return' : 'Right to read full synopsis',
-              style: Theme.of(context).textTheme.bodySmall),
         ]);
       }),
     );
@@ -1790,8 +1838,8 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     return Stack(
       children: [
         Positioned.fill(child: _cinematicEnabled ? Row(children: [
-          Expanded(flex: 4, child: _buildScrollableContent()),
-          Expanded(flex: 6, child: _cinematicPreview()),
+          Expanded(flex: 35, child: _buildScrollableContent()),
+          Expanded(flex: 65, child: _cinematicPreview()),
         ]) : _buildScrollableContent()),
         if (_shouldShowAlphaJumpBar)
           Positioned(
@@ -2375,7 +2423,13 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
     VoidCallback? navigateRight;
     if (_cinematicEnabled && isLastColumn) {
-      navigateRight = () => _cinematicSynopsisFocus.requestFocus();
+      navigateRight = () {
+        if (_cinematicSynopsisScroll.hasClients && _cinematicSynopsisScroll.position.maxScrollExtent > 0) {
+          _cinematicSynopsisFocus.requestFocus();
+        } else if (_shouldShowAlphaJumpBar) {
+          _navigateToAlphaJumpBar();
+        }
+      };
     } else if (isLastColumn && _shouldShowAlphaJumpBar && !_isPhone(context)) {
       navigateRight = _navigateToAlphaJumpBar;
     } else if (!isLastColumn && index + 1 < itemCount) {
@@ -2388,6 +2442,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       focusNode: focusNode,
       disableScale: disableScale,
       viewModeOverride: _cinematicEnabled ? ViewMode.list : null,
+      hideListSummary: _cinematicEnabled,
       onRefresh: updateItem,
       onNavigateUp: navigateUp,
       onNavigateDown: navigateDown,
@@ -2402,6 +2457,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
             _cinematicIndex = index;
           });
           if (_cinematicSynopsisScroll.hasClients) _cinematicSynopsisScroll.jumpTo(0);
+          _scheduleCinematicDetails(item);
         }
       },
       onListRefresh: _loadItems,
