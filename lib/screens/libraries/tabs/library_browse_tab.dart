@@ -37,6 +37,7 @@ import '../library_alpha_bar_strategy.dart';
 import '../library_alpha_scroll_metrics.dart';
 import '../../../widgets/anchored_option_menus.dart';
 import '../../../widgets/focusable_media_card.dart';
+import '../../../widgets/cinematic_artwork.dart';
 import '../../../widgets/options_chips_bar.dart';
 import '../../../widgets/listenable_selector.dart';
 import '../../../widgets/loading_indicator_box.dart';
@@ -410,6 +411,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       _cardMemo.clear();
     }
     super.didUpdateWidget(oldWidget);
+    if (!widget.isActive) {
+      _cinematicMetadataTimer?.cancel();
+    } else if (!oldWidget.isActive && _cinematicSelection != null) {
+      _scheduleCinematicDetails(_cinematicSelection!);
+    }
     if (oldWidget.canGroupByFolders != widget.canGroupByFolders) {
       final normalized = _normalizeGrouping(_selectedGrouping);
       if (normalized != _selectedGrouping) {
@@ -1785,15 +1791,19 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   void _scheduleCinematicDetails(MediaItem item) {
     _cinematicMetadataTimer?.cancel();
-    if (_cinematicDetails.containsKey(item.globalKey)) return;
+    final cached = _cinematicDetails.remove(item.globalKey);
+    if (cached != null) {
+      _cinematicDetails[item.globalKey] = cached;
+      return;
+    }
     _cinematicMetadataTimer = Timer(const Duration(milliseconds: 350), () async {
-      if (!mounted || _cinematicSelection?.globalKey != item.globalKey) return;
+      if (!mounted || !widget.isActive || _cinematicSelection?.globalKey != item.globalKey) return;
       final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
       if (client == null) return;
       try {
         final detail = await client.fetchItem(item.id);
-        if (!mounted || detail == null) return;
-        if (_cinematicDetails.length >= 128) _cinematicDetails.remove(_cinematicDetails.keys.first);
+        if (!mounted || detail == null || _cinematicSelection?.globalKey != item.globalKey || !widget.isActive) return;
+        if (_cinematicDetails.length >= 32) _cinematicDetails.remove(_cinematicDetails.keys.first);
         _cinematicDetails[item.globalKey] = detail;
         if (_cinematicSelection?.globalKey == item.globalKey) setState(() {});
       } catch (e) {
@@ -1871,8 +1881,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (url.isNotEmpty) ...[
             SizedBox(width: double.infinity, height: artHeight,
-              child: Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1920, memHeight: 1080),
-                fit: backdrop != null ? BoxFit.cover : BoxFit.contain, alignment: Alignment.centerLeft, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+              child: CinematicArtwork(
+                url: url,
+                active: widget.isActive && (ModalRoute.of(context)?.isCurrent ?? true),
+                fit: backdrop != null ? BoxFit.cover : BoxFit.contain,
+              )),
             const SizedBox(height: 10),
           ],
           Text(item.displayTitle, style: Theme.of(context).textTheme.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
