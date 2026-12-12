@@ -3,6 +3,7 @@ import '../../../media/ids.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import '../../../media/library_first_character.dart';
@@ -465,6 +466,8 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     _filtersChipFocusNode.dispose();
     _sortChipFocusNode.dispose();
     _alphaJumpBarFocusNode.dispose();
+    _cinematicSynopsisFocus.dispose();
+    _cinematicSynopsisScroll.dispose();
     _currentFirstVisibleIndex.dispose();
     _isScrollActive.dispose();
     disposeGridFocusNodes();
@@ -1688,6 +1691,31 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   }
 
   MediaItem? _cinematicSelection;
+  int _cinematicIndex = 0;
+  final _cinematicSynopsisFocus = FocusNode(debugLabel: 'cinematic synopsis');
+  final _cinematicSynopsisScroll = ScrollController();
+
+  KeyEventResult _onSynopsisKey(FocusNode node, KeyEvent event) {
+    if (!event.isActionable) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key.isLeftKey || key.isBackKey) {
+      _focusGridItem(_cinematicIndex);
+      return KeyEventResult.handled;
+    }
+    if (key.isRightKey) {
+      if (_shouldShowAlphaJumpBar) _navigateToAlphaJumpBar();
+      return KeyEventResult.handled;
+    }
+    if (key.isUpKey || key.isDownKey) {
+      if (_cinematicSynopsisScroll.hasClients) {
+        final p = _cinematicSynopsisScroll.position;
+        final target = (p.pixels + (key.isDownKey ? 72.0 : -72.0)).clamp(p.minScrollExtent, p.maxScrollExtent).toDouble();
+        _cinematicSynopsisScroll.jumpTo(target);
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
   bool get _cinematicEnabled => PlatformDetector.isTV() &&
       _selectedGrouping != 'folders' &&
       (widget.library.kind == MediaKind.movie || widget.library.kind == MediaKind.show);
@@ -1701,19 +1729,51 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       client: client, thumbPath: art, maxWidth: 1280, maxHeight: 720,
       pixelRatio: 1, imageType: MediaImageHelper.cardImageType(item, context.settingsRead(SettingsService.episodePosterMode)),
     );
-    return ExcludeFocus(child: Padding(
-      padding: const EdgeInsets.fromLTRB(24, 72, 48, 24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        AspectRatio(aspectRatio: 16 / 9, child: url.isEmpty ? const SizedBox.shrink() :
-          Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1280, memHeight: 720),
-            fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
-        const SizedBox(height: 16),
-        Text(item.displayTitle, style: Theme.of(context).textTheme.headlineMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-        if (item.isWatched) const Text('Watched'),
-        const SizedBox(height: 12),
-        Expanded(child: Text(item.summary ?? '', style: Theme.of(context).textTheme.bodyLarge, overflow: TextOverflow.fade)),
-      ]),
-    ));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 32, 56, 16),
+      child: LayoutBuilder(builder: (context, bounds) {
+        final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, bounds.maxHeight * 0.43).toDouble();
+        final summary = item.summary ?? '';
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (url.isNotEmpty) ...[
+            SizedBox(width: double.infinity, height: artHeight,
+              child: Image(image: MediaImageHelper.serverArtworkProvider(imageUrl: url, memWidth: 1280, memHeight: 720),
+                fit: BoxFit.contain, alignment: Alignment.centerLeft, errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+            const SizedBox(height: 10),
+          ],
+          Text(item.displayTitle, style: Theme.of(context).textTheme.headlineSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+          if (item.isWatched) const Text('Watched'),
+          const SizedBox(height: 8),
+          Expanded(child: Focus(
+            focusNode: _cinematicSynopsisFocus,
+            onKeyEvent: _onSynopsisKey,
+            onFocusChange: (_) { if (mounted) setState(() {}); },
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: _cinematicSynopsisFocus.hasFocus ? Theme.of(context).colorScheme.primary : Colors.transparent),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Scrollbar(
+                  controller: _cinematicSynopsisScroll,
+                  thumbVisibility: _cinematicSynopsisFocus.hasFocus,
+                  child: SingleChildScrollView(
+                    controller: _cinematicSynopsisScroll,
+                    primary: false,
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text(summary, style: Theme.of(context).textTheme.bodyLarge),
+                  ),
+                ),
+              ),
+            ),
+          )),
+          if (summary.isNotEmpty)
+            Text(_cinematicSynopsisFocus.hasFocus ? 'Up / Down to scroll · Left to return' : 'Right to read full synopsis',
+              style: Theme.of(context).textTheme.bodySmall),
+        ]);
+      }),
+    );
   }
 
   @override
@@ -2314,7 +2374,9 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     }
 
     VoidCallback? navigateRight;
-    if (isLastColumn && _shouldShowAlphaJumpBar && !_isPhone(context)) {
+    if (_cinematicEnabled && isLastColumn) {
+      navigateRight = () => _cinematicSynopsisFocus.requestFocus();
+    } else if (isLastColumn && _shouldShowAlphaJumpBar && !_isPhone(context)) {
       navigateRight = _navigateToAlphaJumpBar;
     } else if (!isLastColumn && index + 1 < itemCount) {
       navigateRight = () => _focusGridItem(index + 1);
@@ -2335,7 +2397,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onFocusChange: (hasFocus) {
         trackGridItemFocus(index, hasFocus);
         if (hasFocus && _cinematicEnabled && mounted && _cinematicSelection?.id != item.id) {
-          setState(() => _cinematicSelection = item);
+          setState(() {
+            _cinematicSelection = item;
+            _cinematicIndex = index;
+          });
+          if (_cinematicSynopsisScroll.hasClients) _cinematicSynopsisScroll.jumpTo(0);
         }
       },
       onListRefresh: _loadItems,
