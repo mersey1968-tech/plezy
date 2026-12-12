@@ -10,6 +10,9 @@ import '../../../media/library_first_character.dart';
 import '../../../media/library_genre.dart';
 import '../../../media/library_query.dart';
 import '../../../media/media_item.dart';
+import '../../../media/media_stream.dart';
+import '../../../utils/codec_utils.dart';
+import '../../../utils/resolution_label.dart';
 import '../../../media/media_kind.dart';
 import '../../../media/media_library.dart';
 import '../../../providers/multi_server_provider.dart';
@@ -520,6 +523,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   /// Focus the first item in the grid/list/folder tree (for tab activation)
   @override
   void focusFirstItem() {
+    if (_cinematicEnabled && _restoreCinematicFocus()) return;
     final loadGeneration = libraryLoadGeneration;
     final libraryGlobalKey = widget.library.globalKey;
 
@@ -595,6 +599,9 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
 
   /// Reset transient browse state before loading a different library.
   void _resetForFullReload() {
+    _cinematicMetadataTimer?.cancel();
+    _cinematicSelection = null;
+    _cinematicIndex = 0;
     _scrollActivityTimer?.cancel();
     _scrollIdleTimer?.cancel();
     _isScrollActive.value = false;
@@ -901,6 +908,9 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       // rank the error above the empty state.
       errorMessage = null;
       items = [];
+      _cinematicMetadataTimer?.cancel();
+      _cinematicSelection = null;
+      _cinematicIndex = 0;
       resetPaginationState();
       // Increment content version when loading fresh content
       // This invalidates the last focused index
@@ -1696,6 +1706,83 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
   Timer? _cinematicMetadataTimer;
   final _cinematicDetails = <String, MediaItem>{};
 
+  // Restore by stable title identity, not a stale numeric index after a refresh.
+  // A normal playback return keeps the existing scroll position and focus node.
+  bool _restoreCinematicFocus() {
+    final selection = _cinematicSelection;
+    if (selection == null || !widget.isActive) return false;
+    final index = _loadedIndexOfId(selection.id);
+    if (index == null) return false;
+    _cinematicIndex = index;
+    final node = _cardFocusNode(index);
+    if (node.parent != null) {
+      node.requestFocus();
+      return true;
+    }
+    final pos = _innerPosition;
+    if (pos == null || !pos.hasContentDimensions || !_scrollMetrics.isUsable) return false;
+    final offset = _scrollMetrics.scrollOffsetForItemIndex(index, contentStartOffset: _contentStartScrollOffset);
+    pos.jumpTo(offset.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble());
+    final key = widget.library.globalKey;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.isActive && widget.library.globalKey == key && _loadedIndexOfId(selection.id) == index) {
+        _cardFocusNode(index).requestFocus();
+      }
+    });
+    return true;
+  }
+
+  // Report the available file's metadata, never infer HDR10 or lossless DTS
+  // solely from a generic HDR/DTS-HD flag. Multiple versions stay explicit.
+  List<String> _cinematicFormats(MediaItem item, MediaItem? detail) {
+    final versions = detail?.mediaVersions ?? item.mediaVersions;
+    if (versions == null || versions.isEmpty) return const [];
+    final version = versions.firstWhere((v) => v.isPlayable, orElse: () => versions.first);
+    final streams = version.parts.expand((p) => p.streams).toList();
+    final video = streams.where((s) => s.kind == MediaStreamKind.video).firstOrNull;
+    final audioStreams = streams.where((s) => s.kind == MediaStreamKind.audio).toList();
+    final audio = audioStreams.where((s) => s.selected).firstOrNull ??
+        audioStreams.where((s) => s.isDefault).firstOrNull ?? audioStreams.firstOrNull;
+    final resolution = version.videoResolution;
+    final height = version.resolutionHeight;
+    final videoCodec = video?.codec ?? version.videoCodec;
+    final videoHint = '${video?.title ?? ''} ${video?.displayTitle ?? ''}'.toLowerCase();
+    final audioHint = '${audio?.title ?? ''} ${audio?.displayTitle ?? ''}'.toLowerCase();
+    final audioCodec = audio?.codec?.toLowerCase();
+    String? dynamicRange;
+    if (video?.dolbyVision == true) {
+      dynamicRange = 'Dolby Vision';
+    } else if (video?.hdr == true) {
+      dynamicRange = videoHint.contains('hdr10+') || videoHint.contains('hdr10plus') ? 'HDR10+' :
+          videoHint.contains('hdr10') ? 'HDR10' : videoHint.contains('hlg') ? 'HLG' : 'HDR';
+    }
+    String? audioLabel;
+    if (audioCodec != null && audioCodec.isNotEmpty) {
+      if (audioCodec == 'truehd') {
+        audioLabel = audioHint.contains('atmos') ? 'TrueHD Atmos' : 'TrueHD';
+      } else if (audioHint.contains('dts:x')) {
+        audioLabel = 'DTS:X';
+      } else if (audioHint.contains('dts-hd ma') || audioHint.contains('dts-hd master audio') || audioCodec == 'dtsma') {
+        audioLabel = 'DTS-HD MA';
+      } else if (audioHint.contains('atmos') && (audioCodec == 'eac3' || audioCodec == 'ec3')) {
+        audioLabel = 'DD+ Atmos';
+      } else {
+        audioLabel = CodecUtils.formatAudioCodec(audioCodec);
+      }
+    }
+    final rate = video?.frameRate;
+    final channels = CodecUtils.formatAudioChannels(audio?.channels);
+    return [
+      if (resolution != null && resolution.isNotEmpty) resolutionDisplayLabel(resolution) else if (height != null) '${height}p',
+      if (dynamicRange != null) dynamicRange,
+      if (videoCodec != null && videoCodec.isNotEmpty) CodecUtils.formatVideoCodec(videoCodec),
+      if (rate != null && rate > 0) '${rate.toStringAsFixed(rate == rate.roundToDouble() ? 0 : 2)} fps',
+      if (audioLabel != null) audioLabel,
+      if (channels != null && channels.isNotEmpty) channels,
+      if (versions.length > 1) '${versions.length} versions',
+    ];
+  }
+
   void _scheduleCinematicDetails(MediaItem item) {
     _cinematicMetadataTimer?.cancel();
     if (_cinematicDetails.containsKey(item.globalKey)) return;
@@ -1764,6 +1851,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     final backdrop = detail?.artPath ?? item.artPath;
     final art = backdrop ?? detail?.thumbPath ?? item.thumbPath;
     final ratings = _cinematicRatings(item, detail);
+    final formats = _cinematicFormats(item, detail);
     final url = client == null || art == null ? '' : MediaImageHelper.getOptimizedImageUrl(
       client: client, thumbPath: art, maxWidth: 1920, maxHeight: 1080,
       pixelRatio: 1, imageType: backdrop != null ? ImageType.art : ImageType.poster,
@@ -1777,7 +1865,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
           ..layout(maxWidth: (bounds.maxWidth - 24).clamp(1.0, double.infinity).toDouble());
         final summaryHeight = painter.height;
         painter.dispose();
-        final reserve = ratings.isEmpty ? 86.0 : 116.0;
+        final reserve = (ratings.isEmpty ? 86.0 : 116.0) + (formats.isEmpty ? 0.0 : 34.0);
         final preferredHeight = (bounds.maxHeight - summaryHeight - reserve).clamp(bounds.maxHeight * 0.32, bounds.maxHeight * 0.56).toDouble();
         final artHeight = (bounds.maxWidth * 9 / 16).clamp(0.0, preferredHeight).toDouble();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1793,6 +1881,11 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
             Wrap(spacing: 14, runSpacing: 4, children: [
               for (final rating in ratings) Text(rating, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
             ]),
+          ],
+          if (formats.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(formats.join('  ·  '), maxLines: 2, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500)),
           ],
           const SizedBox(height: 8),
           Expanded(child: Focus(
@@ -2451,7 +2544,7 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
       onBack: widget.onBack,
       onFocusChange: (hasFocus) {
         trackGridItemFocus(index, hasFocus);
-        if (hasFocus && _cinematicEnabled && mounted && _cinematicSelection?.id != item.id) {
+        if (hasFocus && _cinematicEnabled && mounted && (_cinematicSelection?.globalKey != item.globalKey || _cinematicIndex != index)) {
           setState(() {
             _cinematicSelection = item;
             _cinematicIndex = index;
