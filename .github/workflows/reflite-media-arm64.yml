@@ -88,6 +88,6 @@ jobs:
           sha256sum dist/Reflite-Media-ARM64.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Reflite-Media-ARM64-staging
+          name: Reflite-Media-Cinematic-Library-ARM64-staging
           path: dist/Reflite-Media-ARM64.apk
           if-no-files-found: error
