@@ -3861,7 +3861,45 @@ class ExoPlayerCore(private val activity: Activity) :
     }
   }
 
+  private var nativeFelTrial: NativeFelTrial? = null
+
+  // Explicit user action during an already-open P7 clip. Keep the experiment
+  // separate from normal playback; release the existing codec before opening
+  // the platform-only test, and restore the saved position on Back.
+  private fun startNativeFelTrial(): Boolean {
+    if (nativeFelTrial != null || disposing || activity.isFinishing || currentMediaIsLive) return false
+    val player = exoPlayer ?: return false
+    val uri = currentMediaUri ?: return false
+    if (findDv7VideoFormat() == null) return false
+    val scheme = android.net.Uri.parse(uri).scheme?.lowercase()
+    if (scheme != null && scheme !in setOf("file", "content", "http", "https")) return false
+    val position = player.currentPosition.coerceAtLeast(0L)
+    val wasPlaying = player.playWhenReady
+    val generation = currentMediaGeneration
+    stopFrameWatchdog()
+    cancelDecoderHangCheck()
+    cancelResumeStallWatchdog()
+    cancelBufferingStallWatchdog()
+    player.playWhenReady = false
+    player.stop()
+    val trial = NativeFelTrial(activity, uri, currentHeaders.orEmpty()) {
+      nativeFelTrial = null
+      if (!disposing && generation == currentMediaGeneration && exoPlayer === player) {
+        player.seekTo(position)
+        player.prepare()
+        player.playWhenReady = wasPlaying
+      }
+    }
+    nativeFelTrial = trial
+    trial.show()
+    return true
+  }
+
   fun setDebugDvConversionMode(mode: String): Boolean {
+    // On this experimental build, selecting Disabled during an open native
+    // P7 title launches the control test, without changing stored preferences.
+    if (mode.trim().lowercase() in setOf("disabled", "native") && startNativeFelTrial()) return true
+
     val override = when (mode.trim().lowercase()) {
       "auto" -> null
       "disabled", "native" -> DvConversionMode.DISABLED
@@ -4502,6 +4540,8 @@ class ExoPlayerCore(private val activity: Activity) :
   fun dispose() {
     if (disposing) return
     disposing = true
+    nativeFelTrial?.dismiss()
+    nativeFelTrial = null
     check(Looper.myLooper() == Looper.getMainLooper())
     Log.d(TAG, "Disposing")
 
