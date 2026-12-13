@@ -72,6 +72,39 @@ class FolderTreeViewState extends State<FolderTreeView> {
   /// MediaBrowser folders use the item id as their recursive parent id.
   List<MediaItem> _rootFolders = [];
   final Map<String, List<MediaItem>> _childrenCache = {};
+  final Map<String, List<MediaItem>> _localPathChildren = {};
+
+  // Plex can return indexed leaves instead of Directory rows. When the server
+  // supplies physical file paths, derive a navigable hierarchy from those paths.
+  // Never invent folders for entries without a known file path.
+  List<MediaItem> _withPathHierarchy(List<MediaItem> items) {
+    _localPathChildren.clear();
+    if (items.isEmpty || items.any(_isExpandable) || items.first.backend != MediaBackend.plex) return items;
+    final root = <MediaItem>[];
+    final nodes = <String, MediaItem>{};
+    for (final item in items) {
+      final paths = item.mediaVersions?.expand((v) => v.parts).map((p) => p.file).whereType<String>();
+      final path = paths?.firstOrNull;
+      if (path == null || path.isEmpty) { root.add(item); continue; }
+      final segments = path.replaceAll('\\\\', '/').split('/').where((s) => s.isNotEmpty).toList();
+      if (segments.length < 2) { root.add(item); continue; }
+      var parent = root;
+      var id = 'reflite-path:';
+      for (final segment in segments.take(segments.length - 1)) {
+        id += '/$segment';
+        final existing = nodes[id];
+        if (existing == null) {
+          final folder = item.copyWith(id: id, title: segment, kind: MediaKind.folder, backendFolderKey: id);
+          nodes[id] = folder;
+          parent.add(folder);
+          _localPathChildren[id] = <MediaItem>[];
+        }
+        parent = _localPathChildren[id]!;
+      }
+      parent.add(item);
+    }
+    return root;
+  }
   final Set<String> _expandedFolders = {};
   final Set<String> _loadingFolders = {};
   bool _isLoadingRoot = false;
@@ -130,7 +163,7 @@ class FolderTreeViewState extends State<FolderTreeView> {
       if (!mounted || epoch != _loadEpoch) return false;
 
       setState(() {
-        _rootFolders = folders;
+        _rootFolders = _withPathHierarchy(folders);
         _isLoadingRoot = false;
       });
 
@@ -151,6 +184,15 @@ class FolderTreeViewState extends State<FolderTreeView> {
   Future<void> _loadFolderChildren(MediaItem folder) async {
     final folderIdentity = _folderIdentity(folder);
     if (folderIdentity == null) return;
+
+    final local = _localPathChildren[folderIdentity];
+    if (local != null) {
+      setState(() {
+        _childrenCache[folderIdentity] = local;
+        _expandedFolders.add(folderIdentity);
+      });
+      return;
+    }
 
     // Already loading this folder — re-expand if partial pages are showing
     // (the user collapsed and re-expanded mid-pagination).
@@ -292,6 +334,7 @@ class FolderTreeViewState extends State<FolderTreeView> {
   }
 
   bool _canPlayFolder(MediaItem item) {
+    if (_localPathChildren.containsKey(item.backendFolderKey)) return false;
     if (item.backend == MediaBackend.plex) return true;
     if (item.backend.usesMediaBrowserApi) return widget.libraryKind?.isMusic != true;
     return false;

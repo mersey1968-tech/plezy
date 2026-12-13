@@ -41,6 +41,9 @@ class DoviConvertingTrackOutput(
     private val ANNEX_B_START_CODE = byteArrayOf(0, 0, 0, 1)
   }
 
+  internal var felProbe: FelDecodeProbe? = null
+    private set
+
   var conversionActive = false
     private set
   var strippedNalCount = 0L
@@ -76,6 +79,15 @@ class DoviConvertingTrackOutput(
   private var outputIsProcessed = false
 
   override fun format(format: Format) {
+    if (dvMode == DvConversionMode.DISABLED) {
+      if (isDvProfile7Codec(format.codecs) && felProbe == null) {
+        felProbe = FelDecodeProbe().also { probe ->
+          format.initializationData.forEach { probe.collect(it, 0, it.size, 0L) }
+        }
+      }
+      delegate.format(format)
+      return
+    }
     if (!conversionActive) {
       val codecs = format.codecs
       if (isDvProfile7Codec(codecs)) {
@@ -131,12 +143,26 @@ class DoviConvertingTrackOutput(
   }
 
   override val transformEnabled: Boolean
-    get() = conversionActive
+    get() = conversionActive || felProbe != null
 
   override val transformedBuffer: ByteArray
     get() = if (outputIsProcessed) outputBuf else inputBuffer
 
   override fun transformSample(inputLength: Int, flags: Int): Int {
+    if (dvMode == DvConversionMode.DISABLED) {
+      outputIsProcessed = false
+      if ((flags and C.BUFFER_FLAG_ENCRYPTED) == 0) {
+        try {
+          if ((flags and C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA) == 0) {
+            felProbe?.collect(inputBuffer, 0, inputLength, sampleTimeUs)
+          } else if (inputLength >= 4) {
+            val main = readInt32BE(inputBuffer, 0)
+            if (main in 0..(inputLength - 4)) felProbe?.collect(inputBuffer, 4, main, sampleTimeUs)
+          }
+        } catch (_: Exception) { /* Probe must not break main video. */ }
+      }
+      return inputLength
+    }
     val processStartNs = System.nanoTime()
     if ((flags and C.BUFFER_FLAG_ENCRYPTED) != 0) {
       outputIsProcessed = false

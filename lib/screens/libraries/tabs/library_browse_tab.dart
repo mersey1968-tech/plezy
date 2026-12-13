@@ -1094,7 +1094,46 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     );
   }
 
+  bool _groupingDialogOpen = false;
+
+  Future<void> _showTvGroupingDialog() async {
+    if (_groupingDialogOpen) return;
+    _groupingDialogOpen = true;
+    final options = _getGroupingOptions();
+    String? choice;
+    try {
+      choice = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(t.libraries.groupings.title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final option in options)
+                TextButton(
+                  autofocus: option == _selectedGrouping,
+                  onPressed: () => Navigator.of(dialogContext).pop(option),
+                  child: Text(_getGroupingLabel(option)),
+                ),
+            ],
+          ),
+          actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel'))],
+        ),
+      );
+    } finally {
+      _groupingDialogOpen = false;
+    }
+    if (!mounted) return;
+    // Complete dismissal before switching the cinematic layout.
+    _handleGroupingSelection(choice);
+  }
+
   void _showGroupingBottomSheet() {
+    if (PlatformDetector.isTV()) {
+      unawaited(_showTvGroupingDialog());
+      return;
+    }
     final anchorRect = useAnchoredChipMenus(context) ? chipAnchorRect(_groupingChipKey) : null;
     if (anchorRect != null) {
       showAnchoredSelectionMenu<String>(
@@ -1163,6 +1202,14 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     StorageService.getInstance().then((storage) {
       storage.saveLibraryGrouping(widget.library.globalKey, value);
     });
+    if (value == browseGroupingFolders) {
+      final (:generation, :epoch) = beginLibraryLoad();
+      ++_firstCharactersRequestId;
+      _cinematicMetadataTimer?.cancel();
+      _resetTopOfPageState();
+      unawaited(_loadFolderTree(generation: generation, libraryGlobalKey: widget.library.globalKey, epoch: epoch));
+      return;
+    }
     if (sortTypeChanged) {
       // Music groupings serve per-type sort lists; refresh the options (and
       // drop a selected sort the new list doesn't offer) before fetching

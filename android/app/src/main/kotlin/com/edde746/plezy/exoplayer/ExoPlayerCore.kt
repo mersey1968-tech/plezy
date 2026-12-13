@@ -888,7 +888,7 @@ class ExoPlayerCore(private val activity: Activity) :
       // change mode and reload without reinitializing the player.
       val wrappedExtractorsFactory = androidx.media3.extractor.ExtractorsFactory {
         val currentDvMode = this.dvMode
-        val doviEnabled = currentDvMode != DvConversionMode.DISABLED
+        val doviEnabled = currentDvMode != DvConversionMode.DISABLED || debugDvModeOverride == DvConversionMode.DISABLED
         extractorsFactory.createExtractors().map { extractor ->
           when {
             extractor is MatroskaExtractor -> {
@@ -4326,6 +4326,8 @@ class ExoPlayerCore(private val activity: Activity) :
     val videoDecoderInfo = getVideoDecoderInfo(videoFormat)
     val videoDecoderName = decoderInitName ?: videoDecoderInfo
     val dvPlaybackInfo = buildDvPlaybackInfo(videoFormat, videoDecoderName) ?: lastDvPlaybackInfo
+    val fel = activeDoviTrackOutput()?.felProbe
+    if (hasRenderedVideoFrameForMedia && player.isPlaying) fel?.start()
 
     return mapOf(
       // Video metrics
@@ -4431,6 +4433,12 @@ class ExoPlayerCore(private val activity: Activity) :
           ?: activeDoviMp4Wrapper?.doviTrackOutput
         ).let { dovi ->
         arrayOf(
+          "felProbeStatus" to fel?.status,
+          "felProbeDecoder" to fel?.decoderName,
+          "felProbeCaptured" to fel?.captured,
+          "felProbeDecoded" to fel?.decoded,
+          "felProbeMatched" to fel?.matched,
+          "felProbeElapsedMs" to fel?.elapsedMs,
           "dvConversionActive" to (dovi?.conversionActive == true),
           "dvConversionMode" to dvMode.name,
           "dvConversionDebugMode" to (debugDvModeOverride?.name ?: "AUTO"),

@@ -41,6 +41,8 @@ abstract class BufferedTransformingTrackOutput(
    * from [transformedBuffer], or a negative value to drop the sample.
    */
   protected abstract fun transformSample(inputLength: Int, flags: Int): Int
+  protected var sampleTimeUs: Long = 0L
+    private set
 
   init {
     require(initialBufferSize > 0)
@@ -106,6 +108,7 @@ abstract class BufferedTransformingTrackOutput(
     }
 
     try {
+      sampleTimeUs = timeUs
       val transformedLength = transformSample(size, flags)
       if (transformedLength < 0) return
 

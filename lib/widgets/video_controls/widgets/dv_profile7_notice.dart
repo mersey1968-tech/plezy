@@ -45,8 +45,18 @@ class _DvProfile7NoticeState extends State<DvProfile7Notice> {
         _timer = Timer(const Duration(seconds: 1), _read);
         return;
       }
+      final probe = stats['felProbeStatus']?.toString();
+      if (probe != null && _attempts < 13 && (probe.startsWith('Collecting') || probe == 'Decoding EL')) {
+        _timer = Timer(const Duration(seconds: 1), _read);
+        return;
+      }
       setState(() {
         _report = {
+          'probe': probe,
+          'probeDecoder': stats['felProbeDecoder'],
+          'probeFrames': '${stats['felProbeDecoded'] ?? 0}/${stats['felProbeCaptured'] ?? 0}',
+          'probePts': stats['felProbeMatched'],
+          'probeMs': stats['felProbeElapsedMs'],
           'decoder': stats['videoDecoderName'] ?? 'Unknown',
           'route': stats['dvPlaybackPath'] ?? 'Unknown',
           'el': stripped > 0
@@ -97,6 +107,13 @@ class _DvProfile7NoticeState extends State<DvProfile7Notice> {
           _line('Decoder route', report['route']),
           _line('Enhancement layer', report['el']),
           _line('FEL reconstruction', report['fel']),
+          if (report['probe'] != null) ...[
+            _line('EL probe', report['probe']),
+            _line('EL decoder', report['probeDecoder']),
+            _line('EL frames decoded/captured', report['probeFrames']),
+            _line('EL timestamps matched', report['probePts']),
+            _line('EL decode ms', report['probeMs']),
+          ],
           _line('Converted RPUs', report['rpu']),
           if (report['dropped'] != null) _line('Dropped frames', report['dropped']),
         ],
