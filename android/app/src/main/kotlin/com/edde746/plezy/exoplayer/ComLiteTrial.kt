@@ -5,18 +5,18 @@ import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.graphics.ImageFormat
-import android.opengl.EGL14
-import android.opengl.GLES30
+import android.hardware.HardwareBuffer
+import androidx.annotation.Keep
 import android.os.SystemClock
 import java.nio.ByteBuffer
 
-// Bounded hardware-only composition trial. Native playback remains visible.
-@androidx.annotation.RequiresApi(28)
+// Bounded actual-file composition trial. Existing display playback is NOT replaced.
+@androidx.annotation.RequiresApi(29)
 internal object ComLiteTrial {
     data class Unit(val bl: ByteArray,val el: ByteArray,val pts: Long,val rpu: ByteArray?)
     data class Result(val el: Int,val pairs: Int,val status: String)
     private class Decoder(name: String, w: Int,h: Int,csd: ByteArray,max: Int): AutoCloseable {
-        val reader = ImageReader.newInstance(w,h,ImageFormat.PRIVATE,6)
+        val reader = ImageReader.newInstance(w,h,ImageFormat.PRIVATE,6,HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE)
         val codec = try { MediaCodec.createByCodecName(name) } catch(e:Throwable) { reader.close(); throw e }
         private val info = MediaCodec.BufferInfo()
         var next = 0
@@ -26,6 +26,7 @@ internal object ComLiteTrial {
             try {
                 val f=MediaFormat.createVideoFormat("video/hevc",w,h)
                 f.setByteBuffer("csd-0",ByteBuffer.wrap(csd))
+                f.setInteger("allow-frame-drop",0)
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,max.coerceAtLeast(256*1024))
                 codec.configure(f,reader.surface,null,0)
                 codec.start()
@@ -61,81 +62,94 @@ internal object ComLiteTrial {
             try { codec.release() } finally { reader.close() }
         }
     }
+    private data class Mapping(val coeffs:LongArray,val lut:IntArray)
     fun run(name:String, blCsd:ByteArray, elCsd:ByteArray, aus:List<Unit>):Result {
-        val d=EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        check(d!=EGL14.EGL_NO_DISPLAY && EGL14.eglInitialize(d,IntArray(1),0,IntArray(1),0))
-        val configs=arrayOfNulls<android.opengl.EGLConfig>(1)
-        val count=IntArray(1)
-        val attrs=intArrayOf(EGL14.EGL_SURFACE_TYPE,EGL14.EGL_PBUFFER_BIT,EGL14.EGL_RENDERABLE_TYPE,0x40,
-            EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_NONE)
-        check(EGL14.eglChooseConfig(d,attrs,0,configs,0,1,count,0)&&count[0]>0)
-        val cfg=configs[0]!!
-        val ctx=EGL14.eglCreateContext(d,cfg,EGL14.EGL_NO_CONTEXT,intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION,3,EGL14.EGL_NONE),0)
-        val surf=EGL14.eglCreatePbufferSurface(d,cfg,intArrayOf(EGL14.EGL_WIDTH,1,EGL14.EGL_HEIGHT,1,EGL14.EGL_NONE),0)
-        var stage:ComLiteStage?=null
-        var b:Decoder?=null;var e:Decoder?=null
+        if(android.os.Build.VERSION.SDK_INT<29)return Result(0,0,"FEL7 requires Android 10+")
+        if(!TegraFelNative.loaded)return Result(0,0,"FEL7 native library unavailable")
+        if(aus.isEmpty())return Result(0,0,"FEL7 no captured pairs")
+        val cache=HashMap<Int,Mapping>()
+        val maps=HashMap<Long,Mapping?>()
+        for(a in aus){
+            val n=a.rpu
+            var m:Mapping?=null
+            if(n!=null){
+                val r=TegraFelNative.residual(n)
+                if(r!=null&&r.size>=2&&r[1] in 0..255){
+                    val id=r[1]
+                    if(r[0]==1){
+                        cache.remove(id)
+                        val p=TegraFelNative.mapping(n)
+                        if(p!=null&&p.size==727&&r.size==6146){
+                            m=Mapping(p,r.copyOfRange(2,r.size));cache[id]=m
+                        }
+                    }else if(r[0]==2)m=cache[id]
+                }
+            }
+            maps[a.pts*1000L]=m
+        }
         val bs=linkedMapOf<Long,Image>();val es=linkedMapOf<Long,Image>()
-        val tex=IntArray(1);val fbo=IntArray(1)
-        var received=0;var pairs=0;var failed=0;var missing=0
-        try {
-            check(EGL14.eglMakeCurrent(d,surf,surf,ctx))
-            val st=ComLiteStage();stage=st
-            if(!st.available)return Result(0,0,"COM-Lite init ${st.failure}")
-            GLES30.glGenTextures(1,tex,0);GLES30.glBindTexture(GLES30.GL_TEXTURE_2D,tex[0])
-            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D,1,GLES30.GL_RGBA16F,3840,2160)
-            GLES30.glGenFramebuffers(1,fbo,0);GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,fbo[0])
-            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER,GLES30.GL_COLOR_ATTACHMENT0,GLES30.GL_TEXTURE_2D,tex[0],0)
-            if(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)!=GLES30.GL_FRAMEBUFFER_COMPLETE)
-                return Result(0,0,"COM-Lite 16F target unavailable")
-            GLES30.glViewport(0,0,3840,2160)
-            GLES30.glDisable(GLES30.GL_BLEND);GLES30.glDisable(GLES30.GL_DITHER)
-            val maps=aus.associate { it.pts*1000L to it.rpu?.let { nal -> st.resolve(nal) } }
-            val bl=Decoder(name,3840,2160,blCsd,aus.maxOf { it.bl.size });b=bl
-            val el=Decoder(name,1920,1080,elCsd,aus.maxOf { it.el.size });e=el
-            val deadline=SystemClock.elapsedRealtime()+7000
-            fun drain(dec:Decoder, cache:LinkedHashMap<Long,Image>,isEl:Boolean) {
-                while(cache.size<4) {
-                    val img=dec.reader.acquireNextImage() ?: break
-                    cache.put(img.timestamp,img)?.close()
+        var b:Decoder?=null;var e:Decoder?=null
+        var received=0;var pairs=0;var missing=0;var failed=0
+        var micros=0L;var changed=0L;var low=0L;var lastDigest=0L;var lastError=0L
+        val begin=SystemClock.elapsedRealtime()
+        try{
+            val bl=Decoder(name,3840,2160,blCsd,aus.maxOf{it.bl.size});b=bl
+            val el=Decoder(name,1920,1080,elCsd,aus.maxOf{it.el.size});e=el
+            val deadline=SystemClock.elapsedRealtime()+30000
+            fun drain(dec:Decoder,q:LinkedHashMap<Long,Image>,isEl:Boolean){
+                while(q.size<4){
+                    val img=dec.reader.acquireNextImage()?:break
+                    q.put(img.timestamp,img)?.close()
                     if(isEl)received++
                 }
             }
             var doneSince=0L
-            while(SystemClock.elapsedRealtime()<deadline) {
+            while(SystemClock.elapsedRealtime()<deadline){
                 drain(bl,bs,false);drain(el,es,true)
-                for(t in bs.keys.intersect(es.keys)) {
+                for(t in bs.keys.intersect(es.keys)){
                     val bi=bs.remove(t)!!;val ei=es.remove(t)!!
-                    try {
+                    try{
                         val m=maps[t]
                         if(m==null){missing++;continue}
-                        // Layer left-sited horizontally, centered vertically.
-                        val f=st.draw(bi,ei,m,floatArrayOf(1f,1f,0f,0f,1f,1f,0.25f/1920f,0f))
-                        if(f==0L)failed++ else {
-                            // Bounded trial uses a blocking completion; no pixel readback.
-                            GLES30.glFinish();GLES30.glDeleteSync(f);pairs++
-                        }
-                    } finally { bi.close();ei.close() }
+                        val bh=bi.hardwareBuffer
+                        if(bh==null){failed++;continue}
+                        try{
+                            val eh=ei.hardwareBuffer
+                            if(eh==null){failed++;continue}
+                            try{
+                                val r=TegraFelNative.compose(bh,eh,m.coeffs,m.lut)
+                                if(r==null||r.size!=5||r[0]!=0L){failed++;lastError=r?.getOrNull(0)?:-99L}
+                                else{pairs++;micros+=r[1];changed+=r[2];low+=r[3];lastDigest=r[4]}
+                            }finally{eh.close()}
+                        }finally{bh.close()}
+                    }finally{bi.close();ei.close()}
                 }
-                if(bs.size>=4)bs.remove(bs.keys.first())?.close()
-                if(es.size>=4)es.remove(es.keys.first())?.close()
-                bl.step(aus,true);el.step(aus,false)
-                if(bl.done&&el.done) {
+                if(bs.size>=4&&es.size>=4){lastError=-30;break}
+                if(bs.size<4)bl.step(aus,true)
+                if(es.size<4)el.step(aus,false)
+                if(bl.done&&el.done){
                     if(doneSince==0L)doneSince=SystemClock.elapsedRealtime()
-                    if(SystemClock.elapsedRealtime()-doneSince>300)break
+                    if(SystemClock.elapsedRealtime()-doneSince>350)break
                 }
-                if(failed>=3)break
+                if(failed>=2)break
                 Thread.sleep(1)
             }
-            return Result(received,pairs,"COM-Lite opaque composed $pairs / EL $received missing RPU $missing GPU failures $failed (offscreen)")
-        } finally {
-            GLES30.glFinish()
-            bs.values.forEach { it.close() };es.values.forEach { it.close() }
-            try { b?.close() } catch(_:Throwable){}
-            try { e?.close() } catch(_:Throwable){}
-            stage?.close()
-            GLES30.glDeleteFramebuffers(1,fbo,0);GLES30.glDeleteTextures(1,tex,0)
-            EGL14.eglMakeCurrent(d,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
-            EGL14.eglDestroySurface(d,surf);EGL14.eglDestroyContext(d,ctx);EGL14.eglReleaseThread()
+            val avg=if(pairs>0)micros/1000.0/pairs else 0.0
+            val fps=1000.0*pairs/(SystemClock.elapsedRealtime()-begin).coerceAtLeast(1L)
+            val rate=java.lang.String.format(java.util.Locale.US,"%.1f fps %.1f ms",fps,avg)
+            return Result(received,pairs,"FEL7 OFFSCREEN "+pairs+"/"+aus.size+" "+rate+"; changed "+changed+" low2 "+low+" hash "+lastDigest+"; missing RPU "+missing+" errors "+failed+"/"+lastError+"; DV OUT NOT ROUTED")
+        }finally{
+            bs.values.forEach{it.close()};es.values.forEach{it.close()}
+            try{b?.close()}catch(_:Throwable){}
+            try{e?.close()}catch(_:Throwable){}
         }
     }
+}
+
+@Keep
+internal object TegraFelNative {
+    val loaded=try{System.loadLibrary("dovi_bridge");System.loadLibrary("fel_gpu_probe");true}catch(_:Throwable){false}
+    external fun residual(nal:ByteArray):IntArray?
+    external fun mapping(nal:ByteArray):LongArray?
+    external fun compose(bl:HardwareBuffer,el:HardwareBuffer,coeffs:LongArray,lut:IntArray):LongArray?
 }
