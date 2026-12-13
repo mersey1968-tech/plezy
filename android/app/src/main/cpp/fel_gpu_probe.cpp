@@ -8,6 +8,8 @@
 #include <cstring>
 #include <vector>
 #include <cstdint>
+#include <cerrno>
+#include <dlfcn.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/frame.h>
@@ -87,9 +89,15 @@ extern "C" JNIEXPORT jintArray JNICALL
 Java_com_edde746_plezy_exoplayer_FelGpuNative_sample(JNIEnv* env,jobject,jobject buffer){
   // All work is on the probe worker's own context; the main renderer is never current here.
   if(!buffer)return ints(env,{-1});
-  auto* ahb=AHardwareBuffer_fromHardwareBuffer(env,buffer);
+  // Resolve API-26 symbols dynamically; app still supports API 25.
+  using From = AHardwareBuffer*(*)(JNIEnv*,jobject);
+  using Describe = void(*)(const AHardwareBuffer*,AHardwareBuffer_Desc*);
+  auto from=reinterpret_cast<From>(dlsym(RTLD_DEFAULT,"AHardwareBuffer_fromHardwareBuffer"));
+  auto describe=reinterpret_cast<Describe>(dlsym(RTLD_DEFAULT,"AHardwareBuffer_describe"));
+  if(!from||!describe)return ints(env,{-16});
+  auto* ahb=from(env,buffer);
   if(!ahb)return ints(env,{-2});
-  AHardwareBuffer_Desc desc{}; AHardwareBuffer_describe(ahb,&desc);
+  AHardwareBuffer_Desc desc{}; describe(ahb,&desc);
   Gl g;
   g.d=eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if(g.d==EGL_NO_DISPLAY||!eglInitialize(g.d,nullptr,nullptr))return ints(env,{-3});
