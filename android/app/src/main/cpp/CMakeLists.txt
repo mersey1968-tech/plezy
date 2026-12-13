@@ -37,3 +37,9 @@ target_link_libraries(ffmpegJNI
     swresample
     android
     log)
+
+# Offscreen FEL experiment, independent of the installed Shining renderer.
+add_library(fel_gpu_probe SHARED fel_gpu_probe.cpp)
+target_compile_features(fel_gpu_probe PRIVATE cxx_std_17)
+target_include_directories(fel_gpu_probe PRIVATE "${MPV_FFMPEG_ROOT}/include")
+target_link_libraries(fel_gpu_probe avcodec avutil android EGL GLESv3 dl log)
