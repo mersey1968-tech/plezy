@@ -728,7 +728,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
               _resetScrubPreviewForNewItem(metadata: metadata, mediaInfo: result.mediaInfo, mediaClient: mediaClient);
             }
             _clearEpisodeLoadingFlags();
-            if (isItemChange) _showChromeForSwappedItem();
+            if (isItemChange) _hideChromeForSwappedItem();
 
             _trackManager?.dispose();
             return true;

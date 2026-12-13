@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_symbols_icons/symbols.dart';
 
-import '../../../focus/focus_theme.dart';
 import '../../../focus/focusable_wrapper.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../media/media_source_info.dart';
-import '../../../theme/mono_tokens.dart';
 import '../../app_icon.dart';
 
 class SkipMarkerButton extends StatelessWidget {
@@ -58,14 +56,15 @@ class SkipMarkerButton extends StatelessWidget {
     final buttonText = showAutoSkipCountdown && remainingSeconds > 0
         ? '$baseButtonText ($remainingSeconds)'
         : baseButtonText;
-    final buttonIcon = showNextEpisode ? Symbols.skip_next_rounded : Symbols.fast_forward_rounded;
+    final buttonIcon = Symbols.chevron_right_rounded;
 
     return FocusableWrapper(
       focusNode: focusNode,
       onSelect: _activate,
-      borderRadius: tokens(context).radiusSm,
-      useBackgroundFocus: true,
-      focusColor: FocusTheme.onMediaFocusFill,
+      borderRadius: 6,
+      focusColor: Colors.white,
+      disableScale: true,
+      semanticLabel: buttonText,
       autoScroll: false,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowDown) {
@@ -78,54 +77,24 @@ class SkipMarkerButton extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: _activate,
-          borderRadius: BorderRadius.circular(tokens(context).radiusSm),
-          child: Stack(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(tokens(context).radiusSm),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4, offset: const Offset(0, 2)),
-                  ],
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xE6262626),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  buttonText,
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
                 ),
-                child: Row(
-                  mainAxisSize: .min,
-                  children: [
-                    Text(
-                      buttonText,
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
-                    ),
-                    const SizedBox(width: 5),
-                    AppIcon(buttonIcon, fill: 1, color: Colors.white, size: 15),
-                  ],
-                ),
-              ),
-              if (isAutoSkipActive && shouldShowAutoSkip)
-                Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(tokens(context).radiusSm),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: (autoSkipProgress * 100).round(),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(tokens(context).radiusSm),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: ((1.0 - autoSkipProgress) * 100).round(),
-                          child: Container(decoration: const BoxDecoration(color: Colors.transparent)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+                const SizedBox(width: 14),
+                AppIcon(buttonIcon, color: Colors.white, size: 19),
+              ],
+            ),
           ),
         ),
       ),

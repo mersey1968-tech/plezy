@@ -21,6 +21,21 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
     _chromeController.show(focusPlayPause: true);
   }
 
+  /// Successful episode changes should return directly to the picture.
+  /// Keep the screen's existing remote-key handler reachable without
+  /// forcing the full transport controls to reappear.
+  void _hideChromeForSwappedItem() {
+    if (!mounted) return;
+    _chromeController.takePlayPauseFocus();
+    _chromeController.hide(ignoreHolds: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isExiting.value || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!_chromeController.controlsVisible && !_episode.showPlayNextDialog && !_showStillWatchingPrompt) {
+        _screenFocusNode.requestFocus();
+      }
+    });
+  }
+
   /// Whether the transport's next/previous commands have somewhere to go.
   ///
   /// One answer for every entry point — the on-screen buttons, the OS media
