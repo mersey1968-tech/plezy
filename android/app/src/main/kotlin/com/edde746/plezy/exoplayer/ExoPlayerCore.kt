@@ -3179,6 +3179,18 @@ class ExoPlayerCore(private val activity: Activity) :
       // MPV_EVENT_PLAYBACK_RESTART contract — first frame after load *and*
       // after every seek — which the Dart consumers rely on.
       delegate?.onEvent("playback-restart", null)
+      // First rendered frame is a real playback lifecycle callback; no
+      // hidden debug control or stats overlay is required to launch the test.
+      if (dvMode == DvConversionMode.DISABLED && findDv7VideoFormat() != null &&
+          nativeFelTrialGeneration != mediaGeneration) {
+        handler.post {
+          if (!disposing && mediaGeneration == currentMediaGeneration &&
+              nativeFelTrialGeneration != mediaGeneration &&
+              dvMode == DvConversionMode.DISABLED) {
+            startNativeFelTrial()
+          }
+        }
+      }
     }
   }
 
@@ -3547,6 +3559,9 @@ class ExoPlayerCore(private val activity: Activity) :
   ) {
     if (!isInitialized) return
 
+    nativeFelTrial?.dismiss()
+    nativeFelTrial = null
+    nativeFelTrialGeneration = null
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3862,6 +3877,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private var nativeFelTrial: NativeFelTrial? = null
+  private var nativeFelTrialGeneration: Int? = null
 
   // Explicit user action during an already-open P7 clip. Keep the experiment
   // separate from normal playback; release the existing codec before opening
@@ -3876,6 +3892,8 @@ class ExoPlayerCore(private val activity: Activity) :
     val position = player.currentPosition.coerceAtLeast(0L)
     val wasPlaying = player.playWhenReady
     val generation = currentMediaGeneration
+    if (nativeFelTrialGeneration == generation) return false
+    nativeFelTrialGeneration = generation
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3896,10 +3914,6 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun setDebugDvConversionMode(mode: String): Boolean {
-    // On this experimental build, selecting Disabled during an open native
-    // P7 title launches the control test, without changing stored preferences.
-    if (mode.trim().lowercase() in setOf("disabled", "native") && startNativeFelTrial()) return true
-
     val override = when (mode.trim().lowercase()) {
       "auto" -> null
       "disabled", "native" -> DvConversionMode.DISABLED
@@ -4365,7 +4379,7 @@ class ExoPlayerCore(private val activity: Activity) :
     val videoDecoderName = decoderInitName ?: videoDecoderInfo
     val dvPlaybackInfo = buildDvPlaybackInfo(videoFormat, videoDecoderName) ?: lastDvPlaybackInfo
     val fel = activeDoviTrackOutput()?.felProbe
-    if (hasRenderedVideoFrameForMedia && player.isPlaying) fel?.start()
+    // COM-Lite raw YUV shader is unsupported on Shield; do not start that probe.
 
     return mapOf(
       // Video metrics
