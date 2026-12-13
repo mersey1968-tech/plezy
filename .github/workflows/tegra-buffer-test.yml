@@ -1,4 +1,4 @@
-name: Tegra dual Main10 precision and throughput test
+name: Tegra layout control and full-size Main10 test
 on:
   push:
     branches: [tegra-device-access-test]
@@ -20,13 +20,13 @@ jobs:
           NDK="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
           test -x "$CC"
-          mkdir -p src/org/reflite/tegradual classes dex out assets lib/arm64-v8a
+          mkdir -p src/org/reflite/tegralayout classes dex out assets lib/arm64-v8a
           cat > AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegradual" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegralayout" android:versionCode="1" android:versionName="1.0">
             <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32"/>
             <uses-feature android:name="android.software.leanback" android:required="false"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-            <application android:label="Tegra Dual Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
+            <application android:label="Tegra Layout Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
@@ -41,7 +41,7 @@ jobs:
           # Independent software-decoded references; static lossless synthetic frames.
           python3 - <<'PY'
           from array import array
-          for tag,w,h in [('bl',3840,2160),('el',1920,1080)]:
+          for tag,w,h in [('control',640,360),('bl',3840,2160),('el',1920,1080)]:
               with open(tag+'.yuv','wb') as f:
                   for pw,ph,start,span,dx,dy in [(w,h,64,877,7,13),(w//2,h//2,64,897,11,19),(w//2,h//2,64,897,23,31)]:
                       seq=array('H',[start+(i*dx)%span for i in range(span)])
@@ -50,12 +50,17 @@ jobs:
                           k=(y*dy)%span
                           f.write(repeated[k:k+pw].tobytes())
           PY
-          for spec in bl:3840x2160 el:1920x1080; do
+          for spec in control:640x360 bl:3840x2160 el:1920x1080; do
             tag="${spec%%:*}"; dims="${spec#*:}"
-            ffmpeg -hide_banner -loglevel error -stream_loop 71 -f rawvideo -pixel_format yuv420p10le -video_size "$dims" -framerate 24 -i "$tag.yuv" -frames:v 72 -c:v libx265 -profile:v main10 -preset ultrafast -x265-params lossless=1:pools=2:frame-threads=2:bframes=0:keyint=72 -tag:v hvc1 -movflags +faststart "assets/$tag.mp4"
+            # A normal Main10 IDR, avoiding transquant-bypass/lossless coding
+            # as a confounder. Repeat the identical compressed frame losslessly.
+            ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p10le -video_size "$dims" -framerate 24 -i "$tag.yuv" -frames:v 1 -c:v libx265 -profile:v main10 -preset fast -qp 18 -x265-params pools=2:frame-threads=1:bframes=0:keyint=1 -tag:v hvc1 "$tag-one.mp4"
+            ffmpeg -hide_banner -loglevel error -stream_loop 71 -i "$tag-one.mp4" -frames:v 72 -c copy -movflags +faststart "assets/$tag.mp4"
             ffprobe -v error -select_streams v:0 -show_entries stream=profile,pix_fmt,nb_frames -of default=nw=1 "assets/$tag.mp4"
             ffmpeg -hide_banner -loglevel error -i "assets/$tag.mp4" -frames:v 1 -pix_fmt yuv420p10le -f rawvideo "assets/$tag.yuv"
-            cmp "$tag.yuv" "assets/$tag.yuv"
+            ffmpeg -hide_banner -loglevel error -i "assets/$tag.mp4" -pix_fmt yuv420p10le -f framemd5 "$tag.md5"
+            test "$(grep -v '^#' "$tag.md5" | wc -l)" = 72
+            test "$(grep -v '^#' "$tag.md5" | awk -F, '{gsub(/ /,"",$6); print $6}' | sort -u | wc -l)" = 1
           done
           cat > probe.cpp <<'EOF'
           #include <android/hardware_buffer.h>
@@ -109,13 +114,40 @@ jobs:
             }
             return true;
           }
-          static Layout findY(const uint8_t* data,size_t size,const uint16_t* ref,int w,int h,unsigned stride){
-            std::set<size_t> pitches={up(w*2,64),up(w*2,128),up(w*2,256),up(w*2,512),up(w*2,1024),up(w*2,2048),size_t(stride)*2};
-            for(size_t base:{0u,4096u,8192u,16384u,32768u,65536u})
-              for(size_t pitch:pitches)for(int gob:{2,4,8,16,1,0})for(int shift:{6,0}){
-                Layout l{base,pitch,gob,shift,true};
-                if(matchProbe(data,size,l,ref,w,h))return l;
+          static Layout findY(std::ostringstream& out,const uint8_t* data,size_t size,const uint16_t* ref,int w,int h,unsigned stride){
+            unsigned best=0,best8=0,near=0;Layout candidate{};
+            size_t minPitch=up(w*2,64);
+            std::set<size_t> pitches={size_t(stride)*2,up(w*2,4096)};
+            for(size_t p=minPitch;p<=minPitch+2048;p+=64)pitches.insert(p);
+            std::set<size_t> bases={0,256,512,1024,2048,4096,8192,16384,32768,65536,131072,262144};
+            for(size_t base:bases)for(size_t pitch:pitches)for(int gob:{2,4,8,16,1,0,32})for(int shift:{6,0}){
+              Layout l{base,pitch,gob,shift,true};
+              if(!fits(l,size,w,h))continue;
+              unsigned score=0,qscore=0,nscore=0;
+              for(unsigned i=0;i<256;i++){
+                unsigned x=(i*137+19)%w,y=(i*71+13)%h;
+                unsigned actual=code(data,base+addr(x*2,y,pitch,gob),shift),expected=ref[size_t(y)*w+x];
+                score+=actual==expected;
+                qscore+=(actual>>2)==(expected>>2);
+                nscore+=actual+1>=expected && actual<=expected+1;
               }
+              if(score>best){best=score;candidate=l;near=nscore;}
+              best8=std::max(best8,qscore);
+              if(score==256){out<<"Y layout exact 256/256\n";return l;}
+            }
+            out<<"Y best exact "<<best<<"/256 within1 "<<near<<"/256 high8 "<<best8<<"/256\n";
+            out<<"Best base/pitch/GOB/shift "<<candidate.base<<"/"<<candidate.pitch<<"/"<<candidate.gob<<"/"<<candidate.shift<<"\n";
+            // Do not declare a layout valid from partial matches.
+            if(best>128){out<<"Best candidate first samples:";
+              for(int x=0;x<6;x++)out<<" "<<code(data,candidate.base+addr(x*2,0,candidate.pitch,candidate.gob),candidate.shift)<<"/"<<ref[x];
+              out<<"\n";
+            }else{
+              out<<"Raw first words:";
+              for(int x=0;x<8;x++)out<<" "<<code(data,x*2,6);
+              out<<" ref:";
+              for(int x=0;x<8;x++)out<<" "<<ref[x];
+              out<<"\n";
+            }
             return {};
           }
           static Layout findUV(const uint8_t* data,size_t size,const uint16_t* ref,int w,int h,const Layout& y,bool& vu,std::vector<uint16_t>& packed){
@@ -164,6 +196,7 @@ jobs:
           static bool checkFd(std::ostringstream& out,int fd,const uint16_t* ref,int w,int h,unsigned stride,bool first){
             off_t size=lseek(fd,0,SEEK_END);
             (void)lseek(fd,0,SEEK_SET);
+            if(first)out<<"DMA bytes "<<size<<"\n";
             if(size<off_t(w)*h*2||size>64*1024*1024){if(first)out<<"DMA size invalid "<<size<<"\n";return false;}
             void* raw=mmap(nullptr,size,PROT_READ,MAP_SHARED,fd,0);
             if(raw==MAP_FAILED){out<<"mmap: "<<strerror(errno)<<"\n";return false;}
@@ -172,7 +205,7 @@ jobs:
             const uint8_t* data=static_cast<const uint8_t*>(raw);
             auto& st=state;
             if(st.w!=w||st.h!=h){st=State{};st.w=w;st.h=h;}
-            if(!st.y.valid)st.y=findY(data,size,ref,w,h,stride);
+            if(!st.y.valid)st.y=findY(out,data,size,ref,w,h,stride);
             if(st.y.valid&&!st.uv.valid)st.uv=findUV(data,size,ref,w,h,st.y,st.vu,st.packedUV);
             uint64_t ny=uint64_t(w)*h,nuv=ny/2;
             uint64_t y=compare(data,size,st.y,ref,w,h);
@@ -187,9 +220,9 @@ jobs:
             if(ioctl(fd,DMA_SYNC,&sync)<0){out<<"end sync "<<errno<<"\n";exact=false;}
             munmap(raw,size);return exact;
           }
-          extern "C" JNIEXPORT jstring JNICALL Java_org_reflite_tegradual_MainActivity_inspect(JNIEnv* env,jclass,jobject obj,jobject reference,jint w,jint h,jboolean first){
+          extern "C" JNIEXPORT jstring JNICALL Java_org_reflite_tegralayout_MainActivity_inspect(JNIEnv* env,jclass,jobject obj,jobject reference,jint w,jint h,jboolean first){
             std::ostringstream out;
-            if((w!=3840||h!=2160)&&(w!=1920||h!=1080))return env->NewStringUTF("FAIL dimensions");
+            if((w!=3840||h!=2160)&&(w!=1920||h!=1080)&&(w!=640||h!=360))return env->NewStringUTF("FAIL dimensions");
             auto ref=static_cast<const uint16_t*>(env->GetDirectBufferAddress(reference));
             if(!ref||env->GetDirectBufferCapacity(reference)!=jlong(w)*h*3)return env->NewStringUTF("FAIL reference");
             AHardwareBuffer* b=AHardwareBuffer_fromHardwareBuffer(env,obj);
@@ -222,8 +255,8 @@ jobs:
           }
           EOF
           "$CC" -O3 -std=c++17 -shared -static-libstdc++ -fPIC -Wall -Wextra probe.cpp -landroid -ldl -o lib/arm64-v8a/libbufferprobe.so
-          cat > src/org/reflite/tegradual/MainActivity.java <<'EOF'
-          package org.reflite.tegradual;
+          cat > src/org/reflite/tegralayout/MainActivity.java <<'EOF'
+          package org.reflite.tegralayout;
           import android.app.Activity;
           import android.os.Bundle;
           import android.os.SystemClock;
@@ -244,7 +277,7 @@ jobs:
             private TextView view;
             private volatile boolean cancelled;
             private final CountDownLatch ready=new CountDownLatch(2), start=new CountDownLatch(1);
-            private final Result bl=new Result("4K BL"),el=new Result("1080p EL");
+            private final Result bl=new Result("4K BL"),el=new Result("1080p EL"),control=new Result("640x360 CONTROL");
             private static final int N=72;
             private static class Result {
               final String name;volatile int frames,exact;volatile long begin,end;volatile String detail="Preparing",error="";
@@ -256,11 +289,12 @@ jobs:
               super.onCreate(b);getWindow().getDecorView().setSystemUiVisibility(5894);
               ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(Color.rgb(16,20,27));
               view=new TextView(this);view.setTextColor(Color.WHITE);view.setTypeface(Typeface.MONOSPACE);view.setTextSize(17);view.setPadding(24,20,24,20);scroll.addView(view);setContentView(scroll);
-              report("TEGRA DUAL TEST\nPreparing both NVIDIA decoders...");
+              report("TEGRA LAYOUT TEST\nPreparing both NVIDIA decoders...");
               new Thread(this::runTest,"dual-test").start();
             }
             @Override protected void onDestroy(){cancelled=true;start.countDown();super.onDestroy();}
             void runTest(){
+              decode("control",640,360,control);
               Thread a=new Thread(()->decode("bl",3840,2160,bl),"BL");
               Thread b=new Thread(()->decode("el",1920,1080,el),"EL");
               a.start();b.start();
@@ -269,18 +303,18 @@ jobs:
                 long t=SystemClock.elapsedRealtimeNanos();
                 start.countDown();
                 while(!cancelled&&(a.isAlive()||b.isAlive())&&SystemClock.elapsedRealtimeNanos()-t<60_000_000_000L){
-                  report("TEGRA DUAL TEST\n"+bl.show()+"\n"+el.show()+"\nRunning...");
+                  report("TEGRA LAYOUT TEST\nControl "+control.exact+"/"+control.frames+" exact\n"+bl.show()+"\n"+el.show()+"\nRunning...");
                   a.join(100);b.join(100);
                 }
-                if(!both||a.isAlive()||b.isAlive()){report("TEGRA DUAL TEST\nTimeout; no performance result\n"+bl.show()+"\n"+el.show()+"\nBack to exit.");return;}
+                if(!both||a.isAlive()||b.isAlive()){report("TEGRA LAYOUT TEST\nTimeout; no performance result\n"+bl.show()+"\n"+el.show()+"\nBack to exit.");return;}
                 long elapsed=Math.max(bl.end,el.end)-Math.min(bl.begin,el.begin);
                 long overlap=Math.min(bl.end,el.end)-Math.max(bl.begin,el.begin);
                 double fps=elapsed>0&&overlap>0?Math.min(bl.exact,el.exact)*1e9/elapsed:0;
                 boolean verified=bl.frames==N&&el.frames==N&&bl.exact==N&&el.exact==N&&overlap>0;
-                report("TEGRA DUAL TEST\n"+bl.show()+"\n"+el.show()+"\n"+
+                report("TEGRA LAYOUT TEST\nControl "+control.exact+"/"+control.frames+" exact\n"+bl.show()+"\n"+el.show()+"\n"+
                   String.format(Locale.US,"Exact pair-equivalent rate %.2f/s, overlap %.2fs\n",fps,Math.max(0,overlap)/1e9)+
                   (verified?"DUAL 10-BIT Y+UV VERIFIED":"DUAL PRECISION NOT VERIFIED")+
-                  "\nStatic synthetic clips; decode+read+compare only.\nFEL composition / HDMI not tested.\nBack to exit.");
+                  "\nIdentical repeated Main10 IDR; decode/read/compare only.\nFEL composition / HDMI not tested.\nBack to exit.");
               }catch(InterruptedException e){start.countDown();Thread.currentThread().interrupt();}
             }
             void decode(String tag,int w,int h,Result r){
@@ -304,12 +338,14 @@ jobs:
                 if(name==null)throw new IllegalStateException("NVIDIA decoder unavailable");
                 reader=ImageReader.newInstance(w,h,ImageFormat.PRIVATE,4,HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
                 c=MediaCodec.createByCodecName(name);c.configure(f,reader.getSurface(),null,0);c.start();
-                r.detail="Decoder ready";ready.countDown();signalled=true;
-                if(!start.await(35,TimeUnit.SECONDS)||cancelled)throw new IllegalStateException("start cancelled");
+                r.detail="Decoder ready";
+                if(r!=control){ready.countDown();signalled=true;
+                  if(!start.await(35,TimeUnit.SECONDS)||cancelled)throw new IllegalStateException("start cancelled");}
+                else signalled=true;
                 r.begin=SystemClock.elapsedRealtimeNanos();
                 MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
                 boolean done=false;long deadline=SystemClock.elapsedRealtime()+45000;
-                while(!cancelled&&SystemClock.elapsedRealtime()<deadline&&r.frames<N){
+                while(!cancelled&&SystemClock.elapsedRealtime()<deadline&&r.frames<(r==control?1:N)){
                   if(!done){
                     int i=c.dequeueInputBuffer(1000);
                     if(i>=0){ByteBuffer buf=c.getInputBuffer(i);buf.clear();int n=ex.readSampleData(buf,0);
@@ -326,34 +362,34 @@ jobs:
                         if(r.frames==0||!s.startsWith("PASS "))r.detail=s;
                         r.frames++;
                         if(s.startsWith("PASS "))r.exact++;
-                        else break; // fail fast, preserve exact layout/permission error
+                        else if(r.frames>=3 || r==control)break; // retry initial buffers before deciding
                       }
                     }
                   }
                 }
-                if(r.frames<N)r.error="\nIncomplete ("+r.frames+"/"+N+")";
+                if(r.frames<(r==control?1:N))r.error="\nIncomplete ("+r.frames+"/"+(r==control?1:N)+")";
               }catch(Throwable e){r.error="\n"+e.getClass().getSimpleName()+": "+e.getMessage();}
               finally{
                 r.end=SystemClock.elapsedRealtimeNanos();
-                if(!signalled)ready.countDown();
+                if(!signalled&&r!=control)ready.countDown();
                 if(c!=null)try{c.release();}catch(Exception ignored){}
                 if(reader!=null)reader.close();ex.release();
               }
             }
           }
           EOF
-          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegradual/MainActivity.java
+          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegralayout/MainActivity.java
           "$BT/d8" --min-api 29 --lib "$PLATFORM" --output dex $(find classes -name '*.class')
           "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -A assets -0 mp4 -o unsigned.apk
           (cd dex && zip -q ../unsigned.apk classes.dex)
           zip -q unsigned.apk lib/arm64-v8a/libbufferprobe.so
           "$BT/zipalign" -f 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Dual Test"
-          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Dual-Test.apk aligned.apk
-          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Dual-Test.apk
-          "$BT/aapt2" dump badging out/Tegra-Dual-Test.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Layout Test"
+          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Layout-Test.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Layout-Test.apk
+          "$BT/aapt2" dump badging out/Tegra-Layout-Test.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Tegra-Dual-Test
-          path: out/Tegra-Dual-Test.apk
+          name: Tegra-Layout-Test
+          path: out/Tegra-Layout-Test.apk
           if-no-files-found: error
