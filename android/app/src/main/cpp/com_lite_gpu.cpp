@@ -13,6 +13,7 @@
 #include "com_lite_shader.h"
 
 namespace {
+thread_local std::string initError;
 // This is a GPU stage, not a second video player. All calls must be on the
 // owning GL thread with its EGL context current. The caller owns the output
 // framebuffer, viewport, scheduling, and display colour management.
@@ -28,7 +29,11 @@ GLuint compile(GLenum type,const char* source) {
     GLuint s=glCreateShader(type);
     glShaderSource(s,1,&source,nullptr);glCompileShader(s);
     GLint ok=0;glGetShaderiv(s,GL_COMPILE_STATUS,&ok);
-    if(!ok){glDeleteShader(s);return 0;}return s;
+    if(!ok){
+        char log[768]={};glGetShaderInfoLog(s,sizeof(log),nullptr,log);
+        initError=std::string(type==GL_VERTEX_SHADER?"vertex: ":"fragment: ")+log;
+        glDeleteShader(s);return 0;
+    }return s;
 }
 struct Stage {
     EGLContext context=EGL_NO_CONTEXT;
@@ -102,22 +107,32 @@ void main(){
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_edde746_plezy_exoplayer_ComLiteNative_create(JNIEnv*,jobject){
+    initError.clear();
     auto s=std::make_unique<Stage>();
     s->context=eglGetCurrentContext();s->display=eglGetCurrentDisplay();
-    if(s->context==EGL_NO_CONTEXT||s->display==EGL_NO_DISPLAY)return -1;
-    if(!extension("GL_EXT_YUV_target")||!extension("GL_OES_EGL_image_external_essl3"))return -2;
+    if(s->context==EGL_NO_CONTEXT||s->display==EGL_NO_DISPLAY){initError="no current EGL context";return -1;}
+    // Try the actual compiler, even if the driver's extension list is incomplete.
+    const bool rawYuv=extension("GL_EXT_YUV_target");
+    const bool external3=extension("GL_OES_EGL_image_external_essl3");
     s->from=reinterpret_cast<Stage::From>(dlsym(RTLD_DEFAULT,"AHardwareBuffer_fromHardwareBuffer"));
     s->client=reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(eglGetProcAddress("eglGetNativeClientBufferANDROID"));
     s->create=reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
     s->destroy=reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
     s->bind=reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
-    if(!s->from||!s->client||!s->create||!s->destroy||!s->bind)return -3;
+    if(!s->from||!s->client||!s->create||!s->destroy||!s->bind){
+        initError="missing AHB/EGL import symbol: "+std::to_string(!s->from)+"/"+std::to_string(!s->client)+"/"+std::to_string(!s->create)+"/"+std::to_string(!s->destroy)+"/"+std::to_string(!s->bind);
+        return -3;
+    }
     std::string fragment=std::string(prefix)+kComLiteCore+suffix;
     GLuint vs=compile(GL_VERTEX_SHADER,vertex),fs=compile(GL_FRAGMENT_SHADER,fragment.c_str());
-    if(!vs||!fs){if(vs)glDeleteShader(vs);if(fs)glDeleteShader(fs);return -4;}
+    if(!vs||!fs){if(vs)glDeleteShader(vs);if(fs)glDeleteShader(fs);
+        initError=std::string("YUV=")+(rawYuv?"1":"0")+" ESSL3="+(external3?"1 ":"0 ")+initError;
+        return -4;
+    }
     s->program=glCreateProgram();glAttachShader(s->program,vs);glAttachShader(s->program,fs);
     glLinkProgram(s->program);glDeleteShader(vs);glDeleteShader(fs);
-    GLint ok=0;glGetProgramiv(s->program,GL_LINK_STATUS,&ok);if(!ok)return -5;
+    GLint ok=0;glGetProgramiv(s->program,GL_LINK_STATUS,&ok);
+    if(!ok){char log[768]={};glGetProgramInfoLog(s->program,sizeof(log),nullptr,log);initError=std::string("link: ")+log;return -5;}
     glGenVertexArrays(1,&s->vao);
     glGenTextures(1,&s->residual);glBindTexture(GL_TEXTURE_2D,s->residual);
     glTexStorage2D(GL_TEXTURE_2D,1,GL_R32I,1024,3);
@@ -127,7 +142,8 @@ Java_com_edde746_plezy_exoplayer_ComLiteNative_create(JNIEnv*,jobject){
     glTexStorage2D(GL_TEXTURE_2D,1,GL_RGBA32F,6,24);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-    if(glGetError()!=GL_NO_ERROR)return -6;
+    GLenum err=glGetError();
+    if(err!=GL_NO_ERROR){initError="LUT allocation GL error "+std::to_string(err);return -6;}
     return reinterpret_cast<jlong>(s.release());
 }
 extern "C" JNIEXPORT jint JNICALL
@@ -188,4 +204,9 @@ Java_com_edde746_plezy_exoplayer_ComLiteNative_draw(JNIEnv* env,jobject,jlong ha
 extern "C" JNIEXPORT void JNICALL
 Java_com_edde746_plezy_exoplayer_ComLiteNative_destroy(JNIEnv*,jobject,jlong handle){
     if(handle>0)delete reinterpret_cast<Stage*>(handle);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_edde746_plezy_exoplayer_ComLiteNative_lastError(JNIEnv* env,jobject){
+    return env->NewStringUTF(initError.c_str());
 }
