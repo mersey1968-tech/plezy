@@ -17,9 +17,15 @@ internal object FelGpuNative {
   external fun reference(units: Array<ByteArray>, times: LongArray, csd: ByteArray): LongArray
 }
 
+@Keep
+internal object FelLiteNative {
+  val loaded = try { System.loadLibrary("dovi_bridge"); true } catch (_: Throwable) { false }
+  external fun lut(nal: ByteArray): IntArray?
+}
+
 /** Bounded, native-P7-only experiment. Never renders EL or changes BL output. */
 internal class FelDecodeProbe {
-  private data class Au(val bytes: ByteArray, val pts: Long)
+  private data class Au(val bytes: ByteArray, val pts: Long, val rpu: ByteArray?)
   private val lock = Any()
   private val parameterSets = mutableMapOf<Int, ByteArray>()
   private val samples = ArrayList<Au>()
@@ -46,8 +52,15 @@ internal class FelDecodeProbe {
       val au = ByteArrayOutputStream()
       var vcl = false
       var randomAccess = false
+      var rpu: ByteArray? = null
       fun nal(start: Int, stop: Int) {
-        if (stop - start < 4 || ((data[start].toInt() ushr 1) and 63) != 63) return
+        if (stop - start < 4) return
+        val outer = (data[start].toInt() ushr 1) and 63
+        if (outer == 62 && stop - start <= 8192) {
+          rpu = data.copyOfRange(start, stop)
+          return
+        }
+        if (outer != 63) return
         val inner = start + 2
         val type = (data[inner].toInt() ushr 1) and 63
         if (type in 32..34) {
@@ -87,7 +100,7 @@ internal class FelDecodeProbe {
       if (!vcl || (samples.isEmpty() && (!randomAccess || parameterSets.size != 3))) return
       val payload = au.toByteArray()
       if (bytes + payload.size > 12 * 1024 * 1024) return
-      samples.add(Au(payload, pts))
+      samples.add(Au(payload, pts, rpu))
       bytes += payload.size
       captured = samples.size
     }
@@ -236,9 +249,67 @@ internal class FelDecodeProbe {
     } catch (_: Exception) { "?" }
   }
 
+  // Parse mapping in input/decode order, then associate it with presentation timestamps.
+  // Never substitute a previous frame's table unless the RPU explicitly references its ID.
+  private class ResidualTables(aus: List<Au>) {
+    val byPts = HashMap<Long, IntArray>()
+    var fresh = 0
+    var reused = 0
+    var disabled = 0
+    var missing = 0
+    var refSamples = 0
+    var refNonzero = 0
+    var refMin = 0
+    var refMax = 0
+    var gpuSamples = 0
+    var gpuExact = 0
+    init {
+      val byId = HashMap<Int, IntArray>()
+      for (au in aus) {
+        val nal = au.rpu
+        val raw = if (nal != null && FelLiteNative.loaded) try {
+          FelLiteNative.lut(nal)
+        } catch (_: Throwable) { null } else null
+        when {
+          raw == null || raw.size < 2 -> missing++
+          raw[0] == 1 && raw.size == 3074 -> {
+            val table = raw.copyOfRange(2, raw.size)
+            byId[raw[1]] = table
+            byPts[au.pts] = table
+            fresh++
+          }
+          raw[0] == 2 -> {
+            val table = byId[raw[1]]
+            if (table == null) missing++ else { byPts[au.pts] = table; reused++ }
+          }
+          raw[0] == 3 -> disabled++
+          else -> missing++
+        }
+      }
+    }
+    fun inspectReference(pts: Long, codes: LongArray) {
+      val table = byPts[pts] ?: return
+      for (code in codes) {
+        if (code !in 0L..1023L) continue
+        val r = table[code.toInt()]
+        refSamples++
+        if (r != 0) refNonzero++
+        refMin = minOf(refMin, r)
+        refMax = maxOf(refMax, r)
+      }
+    }
+    fun compare(pts: Long, gpu: Int, ref: Int) {
+      val t = byPts[pts] ?: return
+      if (gpu !in 0..1023 || ref !in 0..1023) return
+      gpuSamples++
+      if (t[gpu] == t[ref]) gpuExact++
+    }
+    fun report(): String = "LUT fresh$fresh reuse$reused off$disabled miss$missing NZ$refNonzero/$refSamples range$refMin..$refMax GPUres$gpuExact/$gpuSamples"
+  }
+
   // Compare timestamp-matched nearest-neighbour luma samples to an independently
   // software-decoded 10-bit reference. A nonzero lower bit alone is not proof.
-  private class GpuComparison(private val refs: Map<Long, LongArray>) {
+  private class GpuComparison(private val refs: Map<Long, LongArray>, private val tables: ResidualTables) {
     var tested = 0
     var paired = 0
     var exact = 0
@@ -271,6 +342,7 @@ internal class FelDecodeProbe {
         val v = gpu[i+3]
         val r = ref[j].toInt()
         if (v == r) exact++
+        tables.compare(pts, v, r)
         if ((r and 3) != 0) lower++
         err += kotlin.math.abs(v - r)
         // Ideal 8-bit normalized round-trip baseline, not an assumption about vendor rounding.
@@ -286,7 +358,7 @@ internal class FelDecodeProbe {
 
   // Separate, off-screen Surface probe. Never connects to the display or BL.
   // A HardwareBuffer format is allocation evidence only, not proof of exact samples.
-  private fun surfaceProbe(name: String, aus: List<Au>, csd: ByteArray, request: Int): String {
+  private fun surfaceProbe(name: String, aus: List<Au>, csd: ByteArray, request: Int, tables: ResidualTables): String {
     var reader: ImageReader? = null
     var decoder: MediaCodec? = null
     var received = 0
@@ -306,7 +378,8 @@ internal class FelDecodeProbe {
         }
       } catch (_: Throwable) { emptyMap<Long, LongArray>() }
     } else emptyMap<Long, LongArray>()
-    val gpu = GpuComparison(references)
+    references.forEach { (pts, codes) -> tables.inspectReference(pts, codes) }
+    val gpu = GpuComparison(references, tables)
     try {
       val r = ImageReader.newInstance(1920, 1080, request, 3)
       reader = r
@@ -416,6 +489,7 @@ internal class FelDecodeProbe {
       }
       val aus = snapshot.first
       val source = sourceDepth(parameterSets[33])
+      val tables = ResidualTables(aus)
       if (aus.isEmpty()) { status = "No complete EL keyframe / parameter sets"; return }
       val name = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull {
         !it.isEncoder && it.name.contains("nvidia", true) &&
@@ -498,13 +572,13 @@ internal class FelDecodeProbe {
       c.release()
       codec = null
       val surface = if (readback.tenBit == 0 && decoded > 0) {
-        val p = surfaceProbe(name, aus, snapshot.second, 54)
+        val p = surfaceProbe(name, aus, snapshot.second, 54, tables)
         // Opaque native surfaces may retain precision even if CPU P010 is unsupported.
         if (p.contains("p10:") && !p.contains("p10:0")) p
-        else p + " | " + surfaceProbe(name, aus, snapshot.second, 34)
+        else p + " | " + surfaceProbe(name, aus, snapshot.second, 34, tables)
       } else "surface skipped"
       status = "SPS $source bit | CF " + colors.joinToString(",") { it.toString(16) } +
-        " | " + (if (decoded > 0) readback.report() else "No EL frames") + " | " + surface
+        " | " + (if (decoded > 0) readback.report() else "No EL frames") + " | " + surface + " | " + tables.report()
     } catch (e: Exception) {
       status = "EL decoder failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(100)}"
     } finally {
