@@ -1,0 +1,145 @@
+name: Tegra device access test APK
+on:
+  push:
+    branches: [tegra-device-access-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compile and sign standalone diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)"
+          test -x "$BT/aapt2"
+          test -x "$BT/d8"
+          mkdir -p src/org/reflite/tegratest classes dex out
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegratest" android:versionCode="1" android:versionName="1.0">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="32"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="Tegra Access Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > src/org/reflite/tegratest/MainActivity.java <<'EOF'
+          package org.reflite.tegratest;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.os.Build;
+          import android.os.Process;
+          import android.system.Os;
+          import android.system.OsConstants;
+          import android.system.ErrnoException;
+          import android.system.StructStat;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.widget.TextView;
+          import android.widget.ScrollView;
+          import java.io.FileDescriptor;
+          import java.util.Locale;
+
+          public final class MainActivity extends Activity {
+              private static final String[] NODES = {
+                  "/dev/nvhost-nvdec",
+                  "/dev/nvhost-vic",
+                  "/dev/nvmap"
+              };
+              private static String error(ErrnoException e) {
+                  return OsConstants.errnoName(e.errno) + " (" + e.errno + "): " + Os.strerror(e.errno);
+              }
+              private static String mode(String path) {
+                  try {
+                      StructStat s = Os.stat(path);
+                      return String.format(Locale.US, "%04o uid=%d gid=%d", s.st_mode & 07777, s.st_uid, s.st_gid);
+                  } catch (ErrnoException e) { return error(e); }
+                  catch (Exception e) { return e.getClass().getSimpleName(); }
+              }
+              private static boolean probe(StringBuilder report, String path, int flags, String label) {
+                  FileDescriptor fd = null;
+                  boolean ok = false;
+                  report.append("  ").append(label).append(": ");
+                  try {
+                      fd = Os.open(path, flags | OsConstants.O_CLOEXEC | OsConstants.O_NONBLOCK, 0);
+                      ok = true;
+                      report.append("OPEN OK");
+                  } catch (ErrnoException e) {
+                      report.append(error(e));
+                  } catch (Exception e) {
+                      report.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
+                  } finally {
+                      if (fd != null) {
+                          try { Os.close(fd); }
+                          catch (ErrnoException e) { report.append(" / close: ").append(error(e)); }
+                      }
+                  }
+                  report.append('\n');
+                  return ok;
+              }
+              @Override public void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  getWindow().getDecorView().setSystemUiVisibility(5894);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.setBackgroundColor(Color.rgb(16, 20, 27));
+                  TextView view = new TextView(this);
+                  view.setTextColor(Color.WHITE);
+                  view.setTypeface(Typeface.MONOSPACE);
+                  view.setTextSize(19);
+                  view.setPadding(32, 28, 32, 28);
+                  view.setText("Tegra Access Test\nChecking device nodes...");
+                  scroll.addView(view);
+                  setContentView(scroll);
+                  new Thread(() -> {
+                      StringBuilder report = new StringBuilder();
+                      report.append("TEGRA ACCESS TEST v1.0\n");
+                      report.append(Build.MODEL).append(" | Android ").append(Build.VERSION.RELEASE)
+                            .append(" | UID ").append(Process.myUid()).append('\n');
+                      int passed = 0;
+                      for (String path : NODES) {
+                          report.append('\n').append(path).append('\n');
+                          report.append("  stat: ").append(mode(path)).append('\n');
+                          if (probe(report, path, OsConstants.O_RDWR, "read/write")) passed++;
+                          probe(report, path, OsConstants.O_RDONLY, "read-only");
+                      }
+                      report.append("\n").append(passed).append("/3 read/write opens succeeded.\n");
+                      if (passed == 3) report.append("OPEN CHECK PASSED; ioctl/decoding NOT tested.");
+                      else report.append("Required access not established.");
+                      report.append("\nNo ioctl, reads, writes or root used.\nBack to exit.");
+                      runOnUiThread(() -> view.setText(report.toString()));
+                  }, "Tegra-access").start();
+              }
+          }
+          EOF
+          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegratest/MainActivity.java
+          "$BT/d8" --min-api 26 --lib "$PLATFORM" --output dex $(find classes -name '*.class')
+          "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -o unsigned.apk
+          (cd dex && zip -q ../unsigned.apk classes.dex)
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Access Test"
+          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Access-Test.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Access-Test.apk
+          "$BT/aapt2" dump badging out/Tegra-Access-Test.apk
+          sha256sum out/Tegra-Access-Test.apk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Tegra-Access-Test
+          path: out/Tegra-Access-Test.apk
+          if-no-files-found: error
