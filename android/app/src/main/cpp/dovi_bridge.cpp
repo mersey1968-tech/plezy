@@ -130,3 +130,79 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_edde746_plezy_exoplayer_DoviBridge_nativeGetBridgeVersion(JNIEnv* env, jclass) {
   return env->NewStringUTF(BRIDGE_VERSION);
 }
+
+
+// FEL Lite: original P7 RPU -> signed 16-bit-domain residual LUT.
+// Result: [status, mapping_id, 3 x 1024 entries]; status 1 = fresh mapping,
+// 2 = reference to previous mapping, 3 = residual disabled. No approximation
+// is accepted for other quantizers, partition layouts or coefficient types.
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_edde746_plezy_exoplayer_FelLiteNative_lut(JNIEnv* env, jobject, jbyteArray nal) {
+#if !DOVI_REAL_LINKED
+  return nullptr;
+#else
+  if (!nal) return nullptr;
+  const auto len = env->GetArrayLength(nal);
+  if (len < 3 || len > MAX_RPU_INPUT_SIZE) return nullptr;
+  std::vector<uint8_t> data(len);
+  env->GetByteArrayRegion(nal, 0, len, reinterpret_cast<jbyte*>(data.data()));
+  if (env->ExceptionCheck()) return nullptr;
+  using Rpu = std::unique_ptr<DoviRpuOpaque, decltype(&dovi_rpu_free)>;
+  Rpu rpu(dovi_parse_unspec62_nalu(data.data(), data.size()), dovi_rpu_free);
+  if (!rpu || dovi_rpu_get_error(rpu.get())) return nullptr;
+  using Header = std::unique_ptr<const DoviRpuDataHeader, decltype(&dovi_rpu_free_header)>;
+  Header h(dovi_rpu_get_header(rpu.get()), dovi_rpu_free_header);
+  if (!h || h->guessed_profile != 7) return nullptr;
+  auto shortResult = [&](jint status, jint id) {
+    jint values[2] = {status, id};
+    jintArray out = env->NewIntArray(2);
+    if (out) env->SetIntArrayRegion(out, 0, 2, values);
+    return out;
+  };
+  if (h->disable_residual_flag) return shortResult(3, 0);
+  if (h->use_prev_vdr_rpu_flag) {
+    if (h->prev_vdr_rpu_id > 255) return nullptr;
+    return shortResult(2, static_cast<jint>(h->prev_vdr_rpu_id));
+  }
+  using Mapping = std::unique_ptr<const DoviRpuDataMapping, decltype(&dovi_rpu_free_data_mapping)>;
+  Mapping m(dovi_rpu_get_data_mapping(rpu.get()), dovi_rpu_free_data_mapping);
+  if (!m || !m->nlq || m->nlq_method_idc != 0 || h->el_bit_depth_minus8 != 2 ||
+      h->coefficient_data_type != 0 || h->coefficient_log2_denom < 15 ||
+      h->coefficient_log2_denom > 48 || m->vdr_rpu_id > 255 ||
+      m->num_x_partitions_minus1 != 0 || m->num_y_partitions_minus1 != 0) return nullptr;
+  const unsigned denom = static_cast<unsigned>(h->coefficient_log2_denom);
+  using Wide = __int128;
+  const Wide scale = Wide(1) << denom;
+  const Wide shift = Wide(1) << (denom - 15);
+  const auto& n = *m->nlq;
+  std::vector<jint> out(2 + 3 * 1024);
+  out[0] = 1;
+  out[1] = static_cast<jint>(m->vdr_rpu_id);
+  for (int c = 0; c < 3; ++c) {
+    if (n.nlq_offset[c] > 1023 || n.vdr_in_max_int[c] > 1 ||
+        n.linear_deadzone_slope_int[c] > 1 || n.linear_deadzone_threshold_int[c] > 1 ||
+        Wide(n.vdr_in_max[c]) >= scale || Wide(n.linear_deadzone_slope[c]) >= scale ||
+        Wide(n.linear_deadzone_threshold[c]) >= scale) return nullptr;
+    const Wide slope = Wide(n.linear_deadzone_slope_int[c]) * scale + n.linear_deadzone_slope[c];
+    const Wide threshold = Wide(n.linear_deadzone_threshold_int[c]) * scale + n.linear_deadzone_threshold[c];
+    const Wide bound = 2 * (Wide(n.vdr_in_max_int[c]) * scale + n.vdr_in_max[c]);
+    for (int code = 0; code < 1024; ++code) {
+      const int delta = code - n.nlq_offset[c];
+      Wide q = 0;
+      if (delta != 0) {
+        const int sign = delta < 0 ? -1 : 1;
+        q = Wide(2 * delta - sign) * slope + 2 * threshold * sign;
+        if (q > bound) q = bound;
+        if (q < -bound) q = -bound;
+      }
+      // Explicit floor division preserves the signed arithmetic-shift semantics.
+      Wide v = q >= 0 ? q / shift : -((-q + shift - 1) / shift);
+      if (v < -65536 || v > 65535) return nullptr;
+      out[2 + 1024 * c + code] = static_cast<jint>(v);
+    }
+  }
+  jintArray result = env->NewIntArray(out.size());
+  if (result) env->SetIntArrayRegion(result, 0, out.size(), out.data());
+  return result;
+#endif
+}
