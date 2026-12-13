@@ -5,6 +5,7 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
+import java.nio.ByteOrder
 
 /** Bounded, native-P7-only experiment. Never renders EL or changes BL output. */
 internal class FelDecodeProbe {
@@ -96,6 +97,85 @@ internal class FelDecodeProbe {
     synchronized(lock) { finished = true; samples.clear() }
   }
 
+  // Only interpret pixels when Android exposes a documented image layout.
+  // P010 uses 16-bit little-endian words with the ten significant bits at the top.
+  // Unknown vendor buffers are fingerprinted but never treated as 10-bit samples.
+  private class PixelReadback {
+    var images = 0
+    var tenBit = 0
+    var eightBit = 0
+    var raw = 0
+    var lowBits = 0
+    var hash = 1L
+    var layout = "unknown"
+    var lo = 1024
+    var hi = -1
+    fun inspect(codec: MediaCodec, index: Int, pts: Long) {
+      try {
+        val fmt = codec.getOutputFormat(index)
+        val color = if (fmt.containsKey(MediaFormat.KEY_COLOR_FORMAT)) fmt.getInteger(MediaFormat.KEY_COLOR_FORMAT) else -1
+        layout = "cf=0x" + Integer.toHexString(color)
+        val image = try { codec.getOutputImage(index) } catch (_: Exception) { null }
+        if (image != null) {
+          try {
+            val p010 = image.format == 54
+            val yuv8 = image.format == 35
+            val crop = image.cropRect
+            layout = "${image.width}x${image.height} " + when {
+              p010 -> "P010"
+              yuv8 -> "YUV420-8"
+              else -> "image=${image.format}"
+            }
+            if (p010 || yuv8) {
+              val planes = image.planes
+              val bytesPerSample = if (p010) 2 else 1
+              var read = 0
+              for (pi in planes.indices.take(3)) {
+                val plane = planes[pi]
+                val buffer = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                val base = buffer.position()
+                val scale = if (pi == 0) 1 else 2
+                val width = crop.width() / scale
+                val height = crop.height() / scale
+                if (width < 1 || height < 1 || plane.pixelStride < bytesPerSample) continue
+                for (gy in 0 until 8) for (gx in 0 until 8) {
+                  val x = crop.left / scale + gx * (width - 1) / 7
+                  val y = crop.top / scale + gy * (height - 1) / 7
+                  val pos = base.toLong() + y.toLong() * plane.rowStride + x.toLong() * plane.pixelStride
+                  if (pos < base || pos + bytesPerSample > buffer.limit()) continue
+                  val value = if (p010) (buffer.getShort(pos.toInt()).toInt() and 65535) ushr 6
+                    else buffer.get(pos.toInt()).toInt() and 255
+                  if (p010 && (value and 3) != 0) lowBits++
+                  if (pi == 0) { lo = minOf(lo, value); hi = maxOf(hi, value) }
+                  hash = (hash * 31 + value + pi) and 0xffffffffL
+                  read++
+                }
+              }
+              if (read > 0) {
+                images++
+                if (p010) tenBit++ else eightBit++
+                hash = (hash * 31 + pts) and 0xffffffffL
+                return
+              }
+            }
+          } finally { image.close() }
+        }
+      } catch (_: Exception) { /* Readback unavailable; keep counting decoded frames. */ }
+      try {
+        val b = codec.getOutputBuffer(index)?.duplicate() ?: return
+        val n = b.remaining()
+        if (n <= 0) return
+        for (i in 0 until minOf(n, 128)) {
+          val off = (i.toLong() * (n - 1) / maxOf(1, minOf(n, 128) - 1)).toInt()
+          hash = (hash * 31 + (b.get(b.position() + off).toInt() and 255)) and 0xffffffffL
+        }
+        raw++
+      } catch (_: Exception) { }
+    }
+    fun report(): String = "$layout | P010 $tenBit / 8b $eightBit / raw $raw | " +
+      "Y " + (if (hi >= 0) "$lo-$hi" else "n/a") + " | low2 $lowBits | #" + hash.toString(16)
+  }
+
   private fun runProbe() {
     var codec: MediaCodec? = null
     try {
@@ -123,10 +203,34 @@ internal class FelDecodeProbe {
       val format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
       format.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(snapshot.second))
       format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
-      val c = MediaCodec.createByCodecName(name)
+      // Only request P010 when this exact decoder advertises it. Preserve the
+      // known working #57 default path otherwise, including on older Shield OS.
+      val advertisesP010 = try {
+        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first { it.name == name }
+          .getCapabilitiesForType("video/hevc").colorFormats.contains(54)
+      } catch (_: Exception) { false }
+      var c = MediaCodec.createByCodecName(name)
       codec = c
-      c.configure(format, null, null, 0)
-      c.start()
+      if (advertisesP010) {
+        try {
+          format.setInteger(MediaFormat.KEY_COLOR_FORMAT, 54)
+          c.configure(format, null, null, 0)
+          c.start()
+        } catch (_: Exception) {
+          try { c.release() } catch (_: Exception) {}
+          val fallback = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
+          fallback.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(snapshot.second))
+          fallback.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
+          c = MediaCodec.createByCodecName(name)
+          codec = c
+          c.configure(fallback, null, null, 0)
+          c.start()
+        }
+      } else {
+        c.configure(format, null, null, 0)
+        c.start()
+      }
+      val readback = PixelReadback()
       val start = SystemClock.elapsedRealtime()
       val deadline = start + 6500
       val info = MediaCodec.BufferInfo()
@@ -156,6 +260,7 @@ internal class FelDecodeProbe {
           val end = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
           if (info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
             decoded++
+            readback.inspect(c, out, info.presentationTimeUs)
             val count = pendingPts[info.presentationTimeUs] ?: 0
             if (count > 0) { matched++; pendingPts[info.presentationTimeUs] = count - 1 }
           }
@@ -164,7 +269,7 @@ internal class FelDecodeProbe {
         }
       }
       elapsedMs = SystemClock.elapsedRealtime() - start
-      status = if (decoded > 0) "EL decoded (not reconstructed)" else "No EL frames returned"
+      status = if (decoded > 0) readback.report() else "No EL frames returned"
     } catch (e: Exception) {
       status = "EL decoder failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(100)}"
     } finally {
