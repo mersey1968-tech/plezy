@@ -104,13 +104,14 @@ jobs:
                 if(ioctl(nv,FREE_HANDLE,static_cast<unsigned long>(a.handle))<0)out<<"release error "<<errno<<"\n";
               }
             }
+            const int total=h->numFds;
             close(nv);dlclose(lib);
-            out<<"Imported "<<successes<<"/"<<h->numFds<<" buffer fd(s).\n";
+            out<<"Imported "<<successes<<"/"<<total<<" buffer fd(s).\n";
             out<<"No pixel mapping or VIC submission performed.";
             return env->NewStringUTF(out.str().c_str());
           }
           EOF
-          "$CC" -std=c++17 -shared -fPIC -Wall -Wextra probe.cpp -landroid -ldl -o lib/arm64-v8a/libbufferprobe.so
+          "$CC" -std=c++17 -shared -static-libstdc++ -fPIC -Wall -Wextra probe.cpp -landroid -ldl -o lib/arm64-v8a/libbufferprobe.so
           cat > src/org/reflite/tegrabuffer/MainActivity.java <<'EOF'
           package org.reflite.tegrabuffer;
           import android.app.Activity;
