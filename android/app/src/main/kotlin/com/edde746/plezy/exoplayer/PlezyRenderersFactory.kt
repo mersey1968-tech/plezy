@@ -105,7 +105,41 @@ class PlezyRenderersFactory(context: Context) : DefaultRenderersFactory(context)
     if (index < 0) return
     out[index] = DvSanitizingVideoRenderer(
       MediaCodecVideoRenderer.Builder(context)
-        .setCodecAdapterFactory(codecAdapterFactory)
+        .setCodecAdapterFactory(object : MediaCodecAdapter.Factory by codecAdapterFactory {
+          override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter {
+            val codecs = configuration.format.codecs?.lowercase().orEmpty()
+            val nativeP7 = (codecs.startsWith("dvhe.07.") || codecs.startsWith("dvh1.07.")) &&
+              configuration.codecInfo.name.contains("nvidia", true) &&
+              configuration.codecInfo.codecMimeType == MimeTypes.VIDEO_DOLBY_VISION
+            if (nativeP7) {
+              val level = codecs.split('.').getOrNull(2)?.toIntOrNull()
+              val original = configuration.format.initializationData
+              val record = original.firstOrNull { it.size == 24 && (it[0].toInt() and 255) == 1 &&
+                ((it[2].toInt() and 255) ushr 1) == 7 }
+              val hevc = original.filter { it.size >= 4 && it[0] == 0.toByte() && it[1] == 0.toByte() &&
+                (it[2] == 1.toByte() || (it[2] == 0.toByte() && it[3] == 1.toByte())) }
+              val known = original.all { item -> item === record || hevc.any { it === item } }
+              if (level != null && level in 1..13 && hevc.isNotEmpty() && known) {
+                val dvcc = record?.copyOf() ?: ByteArray(24).apply {
+                  this[0] = 1
+                  this[2] = ((7 shl 1) or (level ushr 5)).toByte()
+                  this[3] = ((level and 31) shl 3).toByte()
+                  this[4] = 0x60
+                }
+                dvcc[3] = (dvcc[3].toInt() or 7).toByte() // explicit BL+EL+RPU
+                // Older Android's native extractor appends dvcC to HEVC CSD-0.
+                // All compressed picture access units stay byte-for-byte intact.
+                val packed = hevc.fold(ByteArray(0)) { a,b -> a+b } + dvcc
+                configuration.mediaFormat.setByteBuffer("csd-0", ByteBuffer.wrap(packed))
+                if (Build.VERSION.SDK_INT >= 29) {
+                  for (i in 1 until original.size) configuration.mediaFormat.removeKey("csd-$i")
+                }
+                videoDiagnosticsLogger?.invoke("info", "video", "Native P7 dual-layer CSD: BL+EL+RPU flags=7, level=$level bytes=${packed.size}")
+              }
+            }
+            return codecAdapterFactory.createAdapter(configuration)
+          }
+        })
         .setMediaCodecSelector(mediaCodecSelector)
         .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
         .setEnableDecoderFallback(enableDecoderFallback)
