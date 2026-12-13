@@ -43,3 +43,11 @@ add_library(fel_gpu_probe SHARED fel_gpu_probe.cpp)
 target_compile_features(fel_gpu_probe PRIVATE cxx_std_17)
 target_include_directories(fel_gpu_probe PRIVATE "${MPV_FFMPEG_ROOT}/include")
 target_link_libraries(fel_gpu_probe avcodec avutil android EGL GLESv3 dl log)
+
+# COM-Lite reconstruction core. Shader embedded verbatim at configure time.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/com_lite_reconstruct.glsl")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/com_lite_reconstruct.glsl" COM_LITE_GLSL)
+configure_file(com_lite_shader.h.in "${CMAKE_CURRENT_BINARY_DIR}/com_lite_shader.h" @ONLY)
+target_sources(fel_gpu_probe PRIVATE com_lite_gpu.cpp)
+target_include_directories(fel_gpu_probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
