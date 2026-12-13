@@ -1,4 +1,4 @@
-name: Tegra decoder buffer import test
+name: Tegra decoder pixel precision test
 on:
   push:
     branches: [tegra-device-access-test]
@@ -20,13 +20,13 @@ jobs:
           NDK="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
           test -x "$CC"
-          mkdir -p src/org/reflite/tegrabuffer classes dex out assets lib/arm64-v8a
+          mkdir -p src/org/reflite/tegrapixel classes dex out assets lib/arm64-v8a
           cat > AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegrabuffer" android:versionCode="1" android:versionName="1.0">
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegrapixel" android:versionCode="1" android:versionName="1.0">
             <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32"/>
             <uses-feature android:name="android.software.leanback" android:required="false"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-            <application android:label="Tegra Buffer Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
+            <application android:label="Tegra Pixel Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
@@ -42,13 +42,15 @@ jobs:
           python3 - <<'PY'
           import struct
           w,h=640,360
-          y=struct.pack('<'+'H'*(w*h),*(64+(x*876)//(w-1) for j in range(h) for x in range(w)))
+          y=struct.pack('<'+'H'*(w*h),*(64+((x*17+j*29+(x*j)%83)%877) for j in range(h) for x in range(w)))
           uv=struct.pack('<'+'H'*(w*h//2),*([512]*(w*h//2)))
           with open('ramp.yuv','wb') as f:
-              for _ in range(24): f.write(y+uv)
+              for _ in range(3): f.write(y+uv)
           PY
-          ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p10le -video_size 640x360 -framerate 24 -i ramp.yuv -c:v libx265 -profile:v main10 -preset fast -crf 12 -x265-params pools=2:frame-threads=1 -tag:v hvc1 -movflags +faststart assets/ramp.mp4
+          ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p10le -video_size 640x360 -framerate 24 -i ramp.yuv -c:v libx265 -profile:v main10 -preset fast -x265-params lossless=1:pools=2:frame-threads=1:keyint=1 -tag:v hvc1 -movflags +faststart assets/ramp.mp4
           ffprobe -v error -select_streams v:0 -show_entries stream=profile,pix_fmt -of default=nw=1 assets/ramp.mp4
+          ffmpeg -hide_banner -loglevel error -i assets/ramp.mp4 -frames:v 1 -pix_fmt yuv420p10le -f rawvideo assets/reference.yuv
+          cmp -n 691200 ramp.yuv assets/reference.yuv
           cat > probe.cpp <<'EOF'
           #include <android/hardware_buffer.h>
           #include <android/hardware_buffer_jni.h>
@@ -57,6 +59,11 @@ jobs:
           #include <fcntl.h>
           #include <unistd.h>
           #include <sys/ioctl.h>
+          #include <sys/mman.h>
+          #include <vector>
+          #include <algorithm>
+          #include <cmath>
+          #include <limits>
           #include <cerrno>
           #include <cstring>
           #include <cstdint>
@@ -70,8 +77,81 @@ jobs:
           #define FREE_HANDLE _IO('N',4)
           struct NativeHandle { int version, numFds, numInts; int data[0]; };
           using GetHandle = const NativeHandle*(*)(const AHardwareBuffer*);
-          extern "C" JNIEXPORT jstring JNICALL Java_org_reflite_tegrabuffer_MainActivity_inspect(JNIEnv* env,jclass,jobject obj) {
+          // DMA_BUF_IOCTL_SYNC, read access only; refuse if CPU access is denied.
+          struct DmaSync { uint64_t flags; };
+          #define DMA_SYNC _IOW('b',0,DmaSync)
+          static constexpr uint64_t SYNC_READ=1, SYNC_END=4;
+          static size_t addr(size_t x,size_t y,size_t pitch,int gob) {
+            if(!gob)return y*pitch+x;
+            // Tegra X1 16Bx2 block-linear layout, 64x8 byte GOB.
+            size_t h=8u*gob;
+            return (y/h)*pitch*h+(x/64)*512*gob+((y%h)/8)*512+
+                   ((x%64)/32)*256+((y%8)/2)*64+((x%32)/16)*32+(y%2)*16+x%16;
+          }
+          static void comparePixels(std::ostringstream& out, int fd, const std::vector<uint8_t>& ref, unsigned stride) {
+            off_t size=lseek(fd,0,SEEK_END);
+            if(size<0){out<<"DMA size: "<<strerror(errno)<<"\n";return;}
+            (void)lseek(fd,0,SEEK_SET);
+            out<<"DMA size "<<size<<" bytes\n";
+            if(size<640*360 || size>32*1024*1024){out<<"Size outside fixture range; skipped\n";return;}
+            void* raw=mmap(nullptr,size,PROT_READ,MAP_SHARED,fd,0);
+            if(raw==MAP_FAILED){out<<"Read-only map: "<<strerror(errno)<<"\n";return;}
+            DmaSync sync{SYNC_READ};
+            if(ioctl(fd,DMA_SYNC,&sync)<0){out<<"CPU read sync: "<<strerror(errno)<<"\n";munmap(raw,size);return;}
+            const uint8_t* data=static_cast<const uint8_t*>(raw);
+            out<<"Read-only DMA map + sync OK\n";
+            // Identify possible layout on a subset; verify the entire luma plane separately.
+            // Only compare data in this application's own unprotected synthetic frame.
+            struct Candidate {size_t base,pitch;int gob,bpp,shift;unsigned hits;};
+            Candidate best{0,0,0,0,0,0};
+            unsigned best8=0;
+            constexpr unsigned N=256;
+            for(size_t base:{0u,4096u,8192u,16384u,32768u,65536u}){
+              for(int bpp:{1,2})for(size_t pitch:{size_t(640*bpp),size_t(768*bpp),size_t(1024*bpp),size_t(stride)*bpp}){
+                if(pitch<640u*bpp || pitch%64)continue;
+                for(int gob:{0,1,2,4,8,16})for(int shift:{0,6}){
+                  if(bpp==1 && shift!=0)continue;
+                  unsigned hits=0;
+                  for(unsigned i=0;i<N;i++){
+                    unsigned x=(i*137+19)%640,y=(i*71+13)%360;
+                    size_t p=base+addr(x*bpp,y,pitch,gob),r=2*(y*640+x);
+                    if(p+bpp>static_cast<size_t>(size))continue;
+                    unsigned expected=ref[r]|(unsigned(ref[r+1])<<8);
+                    unsigned value=bpp==2?(unsigned(data[p])|(unsigned(data[p+1])<<8))>>shift:unsigned(data[p]);
+                    hits+=bpp==2?(value==expected):(value==expected/4);
+                  }
+                  if(bpp==1)best8=std::max(best8,hits);
+                  else if(hits>best.hits)best={base,pitch,gob,bpp,shift,hits};
+                }
+              }
+            }
+            out<<"10-bit candidate "<<best.hits<<"/"<<N<<"; 8-bit candidate "<<best8<<"/"<<N<<"\n";
+            if(best.hits==N){
+              unsigned exact=0,valid=0,low=0,distinct=0;bool seen[1024]={};
+              for(unsigned y=0;y<360;y++)for(unsigned x=0;x<640;x++){
+                size_t p=best.base+addr(x*2,y,best.pitch,best.gob),r=2*(y*640+x);
+                if(p+2>static_cast<size_t>(size))continue;
+                unsigned v=(unsigned(data[p])|(unsigned(data[p+1])<<8))>>best.shift;
+                unsigned e=ref[r]|(unsigned(ref[r+1])<<8);
+                valid++; exact+=v==e; low+=(v&3)!=0;
+                if(v<1024&&!seen[v]){seen[v]=true;distinct++;}
+              }
+              out<<"Layout base "<<best.base<<" pitch "<<best.pitch<<" GOB "<<best.gob<<" shift "<<best.shift<<"\n";
+              out<<"Luma exact "<<exact<<"/230400; valid "<<valid<<"\n";
+              out<<"Distinct "<<distinct<<"; nonzero low 2 bits "<<low<<"\n";
+              if(exact==230400 && low>0)out<<"10-BIT LUMA VERIFIED (synthetic frame)\n";
+              else out<<"Full precision NOT verified\n";
+            }else out<<"No exact 10-bit layout identified\n";
+            sync.flags=SYNC_READ|SYNC_END;
+            if(ioctl(fd,DMA_SYNC,&sync)<0)out<<"End sync error "<<errno<<"\n";
+            munmap(raw,size);
+          }
+          extern "C" JNIEXPORT jstring JNICALL Java_org_reflite_tegrapixel_MainActivity_inspect(JNIEnv* env,jclass,jobject obj,jbyteArray reference) {
             std::ostringstream out;
+            if(!reference || env->GetArrayLength(reference)!=691200)return env->NewStringUTF("Invalid software reference");
+            std::vector<uint8_t> ref(691200);
+            env->GetByteArrayRegion(reference,0,691200,reinterpret_cast<jbyte*>(ref.data()));
+            if(env->ExceptionCheck())return nullptr;
             AHardwareBuffer* b=AHardwareBuffer_fromHardwareBuffer(env,obj);
             if(!b) return env->NewStringUTF("No hardware buffer");
             AHardwareBuffer_Desc d{}; AHardwareBuffer_describe(b,&d);
@@ -102,6 +182,7 @@ jobs:
                 else out<<(p==1?" size error=":" kind error=")<<errno;
               }
               out<<"\n";
+              comparePixels(out,fd,ref,d.stride);
               // FROM_FD returns a newly installed dma-buf fd on this kernel.
               // FREE closes that returned fd, never the borrowed original.
               if(a.handle!=static_cast<uint32_t>(fd) && a.handle>2) {
@@ -111,13 +192,13 @@ jobs:
             const int total=h->numFds;
             close(nv);dlclose(lib);
             out<<"Imported "<<successes<<"/"<<total<<" buffer fd(s).\n";
-            out<<"No pixel mapping or VIC submission performed.";
+            out<<"VIC and chroma not tested.";
             return env->NewStringUTF(out.str().c_str());
           }
           EOF
           "$CC" -std=c++17 -shared -static-libstdc++ -fPIC -Wall -Wextra probe.cpp -landroid -ldl -o lib/arm64-v8a/libbufferprobe.so
-          cat > src/org/reflite/tegrabuffer/MainActivity.java <<'EOF'
-          package org.reflite.tegrabuffer;
+          cat > src/org/reflite/tegrapixel/MainActivity.java <<'EOF'
+          package org.reflite.tegrapixel;
           import android.app.Activity;
           import android.os.Bundle;
           import android.os.SystemClock;
@@ -131,7 +212,7 @@ jobs:
           import java.nio.ByteBuffer;
           public final class MainActivity extends Activity {
             static {System.loadLibrary("bufferprobe");}
-            private static native String inspect(HardwareBuffer buffer);
+            private static native String inspect(HardwareBuffer buffer, byte[] reference);
             private TextView view;
             private volatile boolean cancelled;
             void report(String text){runOnUiThread(()->view.setText(text));}
@@ -142,14 +223,16 @@ jobs:
               scroll.setBackgroundColor(Color.rgb(16,20,27));
               view=new TextView(this);view.setTextColor(Color.WHITE);view.setTypeface(Typeface.MONOSPACE);
               view.setTextSize(18);view.setPadding(32,28,32,28);scroll.addView(view);setContentView(scroll);
-              view.setText("TEGRA BUFFER TEST\nOpening Main10 decoder...");
+              view.setText("TEGRA PIXEL TEST\nOpening Main10 decoder...");
               new Thread(this::runTest,"buffer-test").start();
             }
             @Override protected void onDestroy(){cancelled=true;super.onDestroy();}
             void runTest(){
               MediaExtractor ex=new MediaExtractor(); MediaCodec c=null;ImageReader reader=null;
-              StringBuilder s=new StringBuilder("TEGRA BUFFER TEST v1\nSynthetic HEVC Main10, 640x360\n");
+              StringBuilder s=new StringBuilder("TEGRA PIXEL TEST v1\nSynthetic HEVC Main10, 640x360\n");
               try(AssetFileDescriptor asset=getAssets().openFd("ramp.mp4")){
+                byte[] reference=new byte[691200];
+                try(java.io.DataInputStream input=new java.io.DataInputStream(getAssets().open("reference.yuv"))){input.readFully(reference);}
                 ex.setDataSource(asset.getFileDescriptor(),asset.getStartOffset(),asset.getLength());
                 ex.selectTrack(0);MediaFormat f=ex.getTrackFormat(0);
                 String name=null;
@@ -178,7 +261,7 @@ jobs:
                   try(Image image=reader.acquireNextImage()){
                     if(image!=null){
                       try(HardwareBuffer hb=image.getHardwareBuffer()){
-                        if(hb!=null){s.append(inspect(hb)).append("\n");frames++;}
+                        if(hb!=null){s.append(inspect(hb,reference)).append("\n");frames++;}
                       }
                     }
                   }
@@ -190,18 +273,18 @@ jobs:
             }
           }
           EOF
-          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegrabuffer/MainActivity.java
+          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegrapixel/MainActivity.java
           "$BT/d8" --min-api 29 --lib "$PLATFORM" --output dex $(find classes -name '*.class')
           "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -A assets -0 mp4 -o unsigned.apk
           (cd dex && zip -q ../unsigned.apk classes.dex)
           zip -q unsigned.apk lib/arm64-v8a/libbufferprobe.so
           "$BT/zipalign" -f 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Buffer Test"
-          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Buffer-Test.apk aligned.apk
-          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Buffer-Test.apk
-          "$BT/aapt2" dump badging out/Tegra-Buffer-Test.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Pixel Test"
+          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Pixel-Test.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Pixel-Test.apk
+          "$BT/aapt2" dump badging out/Tegra-Pixel-Test.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Tegra-Buffer-Test
-          path: out/Tegra-Buffer-Test.apk
+          name: Tegra-Pixel-Test
+          path: out/Tegra-Pixel-Test.apk
           if-no-files-found: error
