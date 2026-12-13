@@ -80,7 +80,7 @@ class DoviConvertingTrackOutput(
 
   override fun format(format: Format) {
     if (dvMode == DvConversionMode.DISABLED) {
-      if (isDvProfile7Codec(format.codecs) && felProbe == null) {
+      if (false && isDvProfile7Codec(format.codecs) && felProbe == null) {
         felProbe = FelDecodeProbe().also { probe ->
           format.initializationData.forEach { probe.collect(it, 0, it.size, 0L) }
         }
