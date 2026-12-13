@@ -7,6 +7,15 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.nio.ByteOrder
+import android.hardware.HardwareBuffer
+import androidx.annotation.Keep
+
+@Keep
+internal object FelGpuNative {
+  val loaded = try { System.loadLibrary("fel_gpu_probe"); true } catch (_: Throwable) { false }
+  external fun sample(buffer: HardwareBuffer): IntArray
+  external fun reference(units: Array<ByteArray>, times: LongArray, csd: ByteArray): LongArray
+}
 
 /** Bounded, native-P7-only experiment. Never renders EL or changes BL output. */
 internal class FelDecodeProbe {
@@ -227,6 +236,54 @@ internal class FelDecodeProbe {
     } catch (_: Exception) { "?" }
   }
 
+  // Compare timestamp-matched nearest-neighbour luma samples to an independently
+  // software-decoded 10-bit reference. A nonzero lower bit alone is not proof.
+  private class GpuComparison(private val refs: Map<Long, LongArray>) {
+    var tested = 0
+    var paired = 0
+    var exact = 0
+    var total = 0
+    var lower = 0
+    var err = 0L
+    var err8 = 0L
+    var problem = ""
+    fun inspect(buffer: HardwareBuffer, pts: Long) {
+      if (tested >= 4 || problem.isNotEmpty()) return
+      val ref = refs[pts] ?: return
+      tested++
+      val gpu = try { FelGpuNative.sample(buffer) } catch (e: Throwable) {
+        problem = e.javaClass.simpleName; return
+      }
+      if (gpu.size != 259 || gpu[0] != 0) { problem = gpu.joinToString(","); return }
+      if (gpu[1] != 1920 || gpu[2] != 1080) { problem = "size ${gpu[1]}x${gpu[2]}"; return }
+      fun error(flip: Boolean): Long {
+        var e = 0L
+        for (i in 0 until 256) {
+          val j = if (flip) (15 - i / 16) * 16 + i % 16 else i
+          e += kotlin.math.abs(gpu[i+3].toLong() - ref[j])
+        }
+        return e
+      }
+      val flip = error(true) < error(false)
+      paired++
+      for (i in 0 until 256) {
+        val j = if (flip) (15 - i / 16) * 16 + i % 16 else i
+        val v = gpu[i+3]
+        val r = ref[j].toInt()
+        if (v == r) exact++
+        if ((r and 3) != 0) lower++
+        err += kotlin.math.abs(v - r)
+        // Ideal 8-bit normalized round-trip baseline, not an assumption about vendor rounding.
+        val q = (r * 255 + 511) / 1023
+        val back = (q * 1023 + 127) / 255
+        err8 += kotlin.math.abs(back - r)
+        total++
+      }
+    }
+    fun report(): String = "GPU refs${refs.size} tried$tested pairs$paired exact$exact/$total refLow$lower err$err vs8:$err8" +
+      (if (problem.isNotEmpty()) " fail:$problem" else "")
+  }
+
   // Separate, off-screen Surface probe. Never connects to the display or BL.
   // A HardwareBuffer format is allocation evidence only, not proof of exact samples.
   private fun surfaceProbe(name: String, aus: List<Au>, csd: ByteArray, request: Int): String {
@@ -239,6 +296,17 @@ internal class FelDecodeProbe {
     var matchedSurface = 0
     val formats = linkedSetOf<String>()
     val expected = HashMap<Long, Int>()
+    val references = if (request == 34 && android.os.Build.VERSION.SDK_INT >= 28 && FelGpuNative.loaded) {
+      try {
+        val chunk = aus.take(32)
+        val flat = FelGpuNative.reference(chunk.map { it.bytes }.toTypedArray(), chunk.map { it.pts }.toLongArray(), csd)
+        (0 until flat.size / 257).associate { i ->
+          val start = i * 257
+          flat[start] to flat.copyOfRange(start + 1, start + 257)
+        }
+      } catch (_: Throwable) { emptyMap<Long, LongArray>() }
+    } else emptyMap<Long, LongArray>()
+    val gpu = GpuComparison(references)
     try {
       val r = ImageReader.newInstance(1920, 1080, request, 3)
       reader = r
@@ -266,6 +334,7 @@ internal class FelDecodeProbe {
             val hardware = if (android.os.Build.VERSION.SDK_INT >= 28) img.hardwareBuffer else null
             try {
               formats.add("i" + img.format.toString(16) + "/h" + (hardware?.format?.toString(16) ?: "?"))
+              if (request == 34 && hardware != null && count > 0) gpu.inspect(hardware, pts)
             } finally { hardware?.close() }
             if (img.format == 54 && img.planes.isNotEmpty()) {
               val plane = img.planes[0]
@@ -321,7 +390,7 @@ internal class FelDecodeProbe {
         }
       }
       drain()
-      return "S${request.toString(16)} ${formats.joinToString(",").ifEmpty { "-" }} n$received pts$matchedSurface p10:$p010 low:$low2/$read"
+      return "S${request.toString(16)} ${formats.joinToString(",").ifEmpty { "-" }} n$received pts$matchedSurface p10:$p010 low:$low2/$read" + (if (request == 34) " | " + gpu.report() else "")
     } catch (e: Exception) {
       return "S${request.toString(16)} ${e.javaClass.simpleName} n$received"
     } finally {
