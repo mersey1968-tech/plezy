@@ -71,7 +71,7 @@ class PlaybackSettingsScreen extends StatelessWidget {
               title: t.settings.player,
               children: [
                 if (Platform.isAndroid) _playerBackendSelector(),
-                if (PlatformDetector.supportsExternalPlayers()) _externalPlayerTile(),
+                if (!PlatformDetector.isTV() && PlatformDetector.supportsExternalPlayers()) _externalPlayerTile(),
                 if (!exoActive) _mpvConfigTile(),
                 _hardwareDecodingTile(),
                 if (exoActive) _playbackBufferTile(),

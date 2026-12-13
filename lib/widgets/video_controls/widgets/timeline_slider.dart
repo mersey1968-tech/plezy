@@ -367,7 +367,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
                 child: IgnorePointer(
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
-                      trackHeight: 5,
+                      trackHeight: 3,
                       trackGap: 0,
                       padding: .zero,
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 0),

@@ -203,6 +203,12 @@ class PerformanceStatsService {
       // Parse ExoPlayer stats format
       final stats = PerformanceStats(
         playerType: 'exoplayer',
+        displayModeWidth: (statsMap['displayModeWidth'] as num?)?.toInt(),
+        displayModeHeight: (statsMap['displayModeHeight'] as num?)?.toInt(),
+        displayFps: (statsMap['displayModeHz'] as num?)?.toDouble(),
+        shiningStatus: statsMap['shiningStatus'] as String?,
+        sourceColorTransfer: (statsMap['colorTransfer'] as num?)?.toInt(),
+        audioOutputEncoding: (statsMap['audioOutputEncoding'] as num?)?.toInt(),
         // Video metrics
         videoCodec: _formatVideoCodecName((statsMap['videoCodec'] ?? statsMap['videoMimeType']) as String?),
         videoWidth: statsMap['videoWidth'] as int?,

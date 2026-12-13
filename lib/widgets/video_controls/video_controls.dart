@@ -1213,7 +1213,8 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // Auto-hide only fades the performance card out; the same flag also has to
     // stop its 500 ms native stats poll, which would otherwise keep running
     // behind a fully transparent widget.
-    final performanceOverlayVisible = !_autoHidePerformanceOverlay || _showControls;
+    final isCinemaTv = PlatformDetector.isTV();
+    final performanceOverlayVisible = isCinemaTv ? _showControls : (!_autoHidePerformanceOverlay || _showControls);
 
     // Hide ALL controls when in PiP mode (except macOS where main window stays visible)
     return ValueListenableBuilder<bool>(
@@ -1501,7 +1502,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         child: _buildSkipMarkerButton(),
                       ),
                     ),
-                  if (_showPerformanceOverlay)
+                  if (isCinemaTv ? _showControls : _showPerformanceOverlay)
                     AnimatedPositioned(
                       duration: const Duration(milliseconds: 200),
                       curve: Curves.easeInOut,

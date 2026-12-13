@@ -1,11 +1,11 @@
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../i18n/strings.g.dart';
 import '../../../../mpv/mpv.dart';
-import '../../../../widgets/app_icon.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
 
@@ -73,10 +73,34 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
   Widget build(BuildContext context) {
     final isMpv = _stats.playerType == 'mpv';
 
+    final outputEncoding = switch (_stats.audioOutputEncoding) {
+      2 || 3 || 4 || 21 || 22 => 'PCM',
+      5 => 'AC-3 · Bitstream',
+      6 => 'E-AC-3 · Bitstream',
+      7 => 'DTS · Bitstream',
+      8 => 'DTS-HD · Bitstream',
+      13 => 'IEC 61937 · Bitstream',
+      14 => 'TrueHD · Bitstream',
+      18 => 'E-AC-3 JOC · Bitstream',
+      _ => null,
+    };
+    final sourceTransfer = switch (_stats.sourceColorTransfer) {
+      3 => 'SDR',
+      6 => 'PQ (ST 2084)',
+      7 => 'HLG',
+      _ => null,
+    };
     final sections = <Widget>[
+      if (!isMpv && _stats.displayModeWidth != null && _stats.displayModeHeight != null)
+        _buildSection(Symbols.monitor_rounded, 'DISPLAY MODE', [
+          _metric(t.fileInfo.resolution, '${_stats.displayModeWidth} × ${_stats.displayModeHeight}'),
+          if (_stats.displayFps != null) _metric('Refresh', '${_stats.displayFps!.toStringAsFixed(3)} Hz'),
+          if (_stats.shiningStatus != null) _metric('Shining', _stats.shiningStatus!),
+        ]),
       _buildSection(Symbols.videocam_rounded, t.fileInfo.video, [
         _metric(t.fileInfo.codec, _stats.videoCodec ?? t.common.notAvailable),
         _metric(t.fileInfo.resolution, _stats.resolution),
+        if (sourceTransfer != null) _metric('Source transfer', sourceTransfer),
         if (_stats.hasValidVideoFps) _metric(t.performanceOverlay.fps, _stats.videoFpsFormatted),
         if (_stats.hasValidVideoBitrate) _metric(t.fileInfo.bitrate, _stats.videoBitrateFormatted),
         _metric(t.performanceOverlay.decoder, _stats.hwdecFormatted),
@@ -91,6 +115,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
       ]),
       _buildSection(Symbols.volume_up_rounded, t.fileInfo.audio, [
         if (_stats.audioCodec != null) _metric(t.fileInfo.codec, _stats.audioCodec!),
+        if (outputEncoding != null) _metric('Output', outputEncoding),
         if (_stats.audioPassthrough) _metric(t.performanceOverlay.passthrough, _stats.audioPassthroughFormatted),
         _metric(t.performanceOverlay.sampleRate, _stats.sampleRateFormatted),
         _metric(t.fileInfo.channels, _stats.audioChannels ?? t.common.notAvailable),
@@ -160,11 +185,10 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
             alignment: Alignment.topLeft,
             child: Container(
               constraints: BoxConstraints(maxWidth: cardMaxWidth),
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.8),
-                borderRadius: const BorderRadius.all(Radius.circular(8)),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4)],
+                color: const Color(0xE6262626),
+                borderRadius: const BorderRadius.all(Radius.circular(6)),
               ),
               child: Wrap(spacing: 24, runSpacing: 12, children: sections),
             ),
@@ -182,11 +206,9 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         Row(
           mainAxisSize: .min,
           children: [
-            AppIcon(icon, fill: 1, color: Colors.white70, size: 12),
-            const SizedBox(width: 4),
             Text(
-              title,
-              style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: .w600),
+              title.toUpperCase(),
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
             ),
           ],
         ),
@@ -202,11 +224,11 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
       child: Row(
         mainAxisSize: .min,
         children: [
-          Text('${metric.label}: ', style: const TextStyle(color: Colors.white60, fontSize: 10)),
+          Text('${metric.label}: ', style: const TextStyle(color: Colors.white60, fontSize: 11)),
           Flexible(
             child: Text(
               metric.value,
-              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: .w500, fontFamily: 'monospace'),
+              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: .w500, fontFeatures: [FontFeature.tabularFigures()]),
               overflow: .ellipsis,
             ),
           ),

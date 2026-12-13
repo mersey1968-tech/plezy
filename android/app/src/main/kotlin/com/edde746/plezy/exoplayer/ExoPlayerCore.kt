@@ -4329,6 +4329,9 @@ class ExoPlayerCore(private val activity: Activity) :
 
     return mapOf(
       // Video metrics
+      "displayModeWidth" to activity.window.decorView.display?.mode?.physicalWidth,
+      "displayModeHeight" to activity.window.decorView.display?.mode?.physicalHeight,
+      "displayModeHz" to activity.window.decorView.display?.mode?.refreshRate,
       "shiningBuild" to "V10 Precision ee34e2e",
       "shiningStatus" to shiningStatus,
       "shiningProfile" to shiningProfile,

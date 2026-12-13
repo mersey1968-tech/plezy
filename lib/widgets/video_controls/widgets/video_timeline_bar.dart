@@ -119,9 +119,9 @@ class VideoTimelineBar extends StatelessWidget {
     return Row(
       children: [
         _buildTimestamp(position),
-        const SizedBox(width: 6),
+        const SizedBox(width: 12),
         Expanded(child: _buildSlider(position, duration, bufferRanges)),
-        const SizedBox(width: 6),
+        const SizedBox(width: 12),
         _buildTimestamp(remaining),
       ],
     );
@@ -149,7 +149,8 @@ class VideoTimelineBar extends StatelessWidget {
 
   static const _timestampStyle = TextStyle(
     color: Colors.white,
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 

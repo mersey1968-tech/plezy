@@ -35,6 +35,11 @@ enum DvRoute {
 /// including video/audio codec info, playback performance, and buffer state.
 class PerformanceStats {
   final String playerType;
+  final int? displayModeWidth;
+  final int? displayModeHeight;
+  final String? shiningStatus;
+  final int? sourceColorTransfer;
+  final int? audioOutputEncoding;
 
   final String? videoCodec;
   final int? videoWidth;
@@ -100,6 +105,11 @@ class PerformanceStats {
 
   const PerformanceStats({
     this.playerType = 'unknown',
+    this.displayModeWidth,
+    this.displayModeHeight,
+    this.shiningStatus,
+    this.sourceColorTransfer,
+    this.audioOutputEncoding,
     this.videoCodec,
     this.videoWidth,
     this.videoHeight,
