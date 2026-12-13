@@ -10,6 +10,7 @@ internal object ComLiteNative {
     val loaded = try { System.loadLibrary("fel_gpu_probe"); true } catch (_: Throwable) { false }
     external fun mapping(nal: ByteArray): FloatArray?
     external fun create(): Long
+    external fun lastError(): String
     external fun upload(handle: Long, mapping: FloatArray, lut: IntArray?, enabled: Boolean): Int
     external fun draw(handle: Long, bl: HardwareBuffer, el: HardwareBuffer, transforms: FloatArray): Int
     external fun destroy(handle: Long)
@@ -28,6 +29,7 @@ internal class ComLiteStage : AutoCloseable {
     private var uploaded: Mapping? = null
     private var handle = if (ComLiteNative.loaded) ComLiteNative.create() else -1L
     val available: Boolean get() = handle > 0
+    val failure: String get() = if (!ComLiteNative.loaded) "native library load failed" else "code $handle: " + ComLiteNative.lastError().replace('\n', ' ').take(200)
 
     // Resolve in bitstream order, not presentation order. Bind the returned
     // immutable mapping object to the matching AU PTS before decoder reorder.
