@@ -1,7 +1,7 @@
-name: Reflite Media ARM64 staging build
+name: Reflite FEL7 integrated test
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library]
+    branches: [reflite-fel7-integrated]
   workflow_dispatch:
 permissions:
   contents: read
@@ -83,15 +83,15 @@ jobs:
           python3 - <<'PY'
           import pathlib, subprocess
           old = b'com.rc0.media'
-          new = b'com.rc0.cinema'
+          new = b'com.rc0.fel7test'
           paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
           for raw in paths:
               if not raw: continue
               p = pathlib.Path(raw.decode())
               p.write_bytes(p.read_bytes().replace(old,new))
           manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite Cinema'))
-          assert 'applicationId = "com.rc0.cinema"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite FEL7 Test'))
+          assert 'applicationId = "com.rc0.fel7test"' in pathlib.Path('android/app/build.gradle.kts').read_text()
           assert 'com.rc0.media.' not in manifest.read_text()
           PY
       - name: Resolve pinned dependencies
@@ -102,8 +102,7 @@ jobs:
         run: flutter test test/services/cinema_fanart_test.dart
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
-      # Staging APK uses the runner key only. Re-sign locally with the private
-      # permanent certificate before installation or distribution.
+      # Independent test package; CI signature is sufficient for a fresh install alongside B54.
       - name: Verify staging APK
         shell: bash
         run: |
@@ -115,18 +114,18 @@ jobs:
           # for staging only; the permanent private key never enters GitHub.
           "$TOOLS/zipalign" -P 16 -f -v 4 "$INPUT" "$RUNNER_TEMP/reflite-aligned.apk"
           keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/reflite-staging.p12" -storepass staging-only -keypass staging-only -alias staging -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Reflite CI staging"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/Reflite-Cinema.apk "$RUNNER_TEMP/reflite-aligned.apk"
-          "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-Cinema.apk
-          "$TOOLS/apksigner" verify --verbose dist/Reflite-Cinema.apk
-          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-Cinema.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.cinema' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/Reflite-FEL7-Test.apk "$RUNNER_TEMP/reflite-aligned.apk"
+          "$TOOLS/zipalign" -c -P 16 -v 4 dist/Reflite-FEL7-Test.apk
+          "$TOOLS/apksigner" verify --verbose dist/Reflite-FEL7-Test.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/Reflite-FEL7-Test.apk | tee /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.fel7test' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
-          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
-          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
-          unzip -Z1 dist/Reflite-Cinema.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
-          sha256sum dist/Reflite-Cinema.apk
+          unzip -Z1 dist/Reflite-FEL7-Test.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/Reflite-FEL7-Test.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/Reflite-FEL7-Test.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          sha256sum dist/Reflite-FEL7-Test.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: Reflite-Cinema-ARM64-staging
-          path: dist/Reflite-Cinema.apk
+          name: Reflite-FEL7-Test-ARM64
+          path: dist/Reflite-FEL7-Test.apk
           if-no-files-found: error
