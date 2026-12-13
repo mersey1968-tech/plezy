@@ -28,9 +28,20 @@ for i, line in enumerate(wf):
                 break
 assert len(steps) > 55, len(steps)
 assert steps[0][0] == "Unpack stable Android project"
+aligned = set()
 for name, command in steps:
+    # Only relink the two original arm64 Shining libraries. Same pinned
+    # compiler, source, optimization, dependencies, and JNI symbols.
+    for source, library in (("/tmp/reflite_timing.c", "libreflite_timing.so"),
+                            ("/tmp/shining_gpu.c", "libshining_gpu.so")):
+        original = 'aarch64-linux-android23-clang" -shared -fPIC -O2 ' + source
+        if original in command:
+            assert command.count(original) == 1
+            command = command.replace(original, original + " -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384", 1)
+            aligned.add(library)
     print("Shining source step:", name, flush=True)
     subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=SRC, check=True)
+assert aligned == {"libreflite_timing.so", "libshining_gpu.so"}, aligned
 proj = SRC / "proj/app/src/main"
 src = proj / "java/com/example/liteplayer"
 dst = ROOT / "android/app/src/main"
@@ -55,4 +66,20 @@ jni = dst / "jniLibs/arm64-v8a"
 jni.mkdir(parents=True, exist_ok=True)
 for name in ("libreflite_timing.so", "libshining_gpu.so"):
     shutil.copyfile(proj / "jniLibs/arm64-v8a" / name, jni / name)
+# Verify ELF PT_LOAD headers, not just the APK ZIP entry positions.
+import struct
+for name in sorted(aligned):
+    data = (jni / name).read_bytes()
+    assert data[:6] == b"\x7fELF\x02\x01", name
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    entsize, count = struct.unpack_from("<HH", data, 54)
+    assert entsize >= 56
+    loads = []
+    for i in range(count):
+        kind, flags, off, addr, phys, filesz, memsz, align = struct.unpack_from("<IIQQQQQQ", data, phoff + i * entsize)
+        if kind == 1:
+            assert align >= 16384 and (addr - off) % 16384 == 0, (name, hex(align), off, addr)
+            loads.append(hex(align))
+    assert loads, name
+    print(name, "PT_LOAD alignments:", ", ".join(loads))
 print("Pinned Shining renderer staged:", SHA)
