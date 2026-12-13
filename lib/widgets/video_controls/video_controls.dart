@@ -82,6 +82,7 @@ import 'widgets/skip_marker_button.dart';
 import 'widgets/screen_lock_overlay.dart';
 import 'widgets/track_chapter_controls.dart';
 import 'widgets/performance_overlay/performance_overlay.dart';
+import 'widgets/dv_profile7_notice.dart';
 import '../rasterized_gradient.dart';
 import 'mobile_video_controls.dart';
 import 'desktop_video_controls.dart';
@@ -1528,6 +1529,22 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                           ),
                         ),
                       ),
+                    ),
+                  if (isCinemaTv && Platform.isAndroid && !widget.isLive)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: widget.hasFirstFrame ?? _fallbackHasFirstFrame,
+                      builder: (context, ready, _) => ready
+                          ? Positioned(
+                              right: 24,
+                              top: _showControls ? 76 : 24,
+                              child: IgnorePointer(
+                                child: DvProfile7Notice(
+                                  key: ValueKey((widget.player, widget.metadata.globalKey)),
+                                  player: widget.player,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
                   if (_isScreenLocked) Positioned.fill(child: ScreenLockOverlay(onUnlock: _unlockScreen)),
                 ],
