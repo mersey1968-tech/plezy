@@ -44,15 +44,15 @@ float comPredict(int c, vec3 x) {
         float a=x[c];
         return (p.z*a+p.y)*a+p.x;
     }
-    vec4 cross = vec4(x.x*x.y,x.x*x.z,x.y*x.z,x.x*x.y*x.z);
+    vec4 products = vec4(x.x*x.y,x.x*x.z,x.y*x.z,x.x*x.y*x.z);
     vec3 a=x;
-    vec4 b=cross;
+    vec4 b=products;
     float v=p.x;
     for (int k=0; k<3; ++k) {
         if (k>=order) break;
         v += dot(texelFetch(comMmr,ivec2(2*k,piece),0).xyz,a);
         v += dot(texelFetch(comMmr,ivec2(2*k+1,piece),0),b);
-        a*=x; b*=cross;
+        a*=x; b*=products;
     }
     return v;
 }
