@@ -25,9 +25,16 @@ struct Map {
   int fd=-1,w=0,h=0;size_t size=0,uv=0;
   const uint8_t* data=nullptr;bool synced=false;
   int open(JNIEnv* env,jobject buffer,int width,int height) {
-    auto b=AHardwareBuffer_fromHardwareBuffer(env,buffer);
+    // App still targets minSdk 24; resolve API26 symbols only on supported devices.
+    using FromJava=AHardwareBuffer*(*)(JNIEnv*,jobject);
+    using Describe=void(*)(const AHardwareBuffer*,AHardwareBuffer_Desc*);
+    static void* androidLib=dlopen("libandroid.so",RTLD_NOW|RTLD_LOCAL);
+    static auto from=androidLib?reinterpret_cast<FromJava>(dlsym(androidLib,"AHardwareBuffer_fromHardwareBuffer")):nullptr;
+    static auto describe=androidLib?reinterpret_cast<Describe>(dlsym(androidLib,"AHardwareBuffer_describe")):nullptr;
+    if(!from||!describe)return -8;
+    auto b=from(env,buffer);
     if(!b)return -1;
-    AHardwareBuffer_Desc d{};AHardwareBuffer_describe(b,&d);
+    AHardwareBuffer_Desc d{};describe(b,&d);
     if(d.usage&AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT)return -2;
     if(d.format!=0x10b||d.width!=unsigned(width)||d.height!=unsigned(height)||d.stride!=unsigned(width))return -3;
     static void* lib=dlopen("libnativewindow.so",RTLD_NOW|RTLD_LOCAL);
