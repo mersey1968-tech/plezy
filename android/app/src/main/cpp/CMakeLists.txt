@@ -51,3 +51,9 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/com_lite_reconstruct.glsl" COM_LITE_GLSL)
 configure_file(com_lite_shader.h.in "${CMAKE_CURRENT_BINARY_DIR}/com_lite_shader.h" @ONLY)
 target_sources(fel_gpu_probe PRIVATE com_lite_gpu.cpp)
 target_include_directories(fel_gpu_probe PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
+# Native Tegra FEL experiment; never attached to a display surface.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+  target_sources(fel_gpu_probe PRIVATE tegra_fel.cpp)
+  set_source_files_properties(tegra_fel.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+endif()
