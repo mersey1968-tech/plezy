@@ -1,0 +1,202 @@
+name: Tegra decoder buffer import test
+on:
+  push:
+    branches: [tegra-device-access-test]
+    paths: ['.github/workflows/tegra-buffer-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compile and sign standalone buffer test
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BT="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)"
+          NDK="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
+          test -x "$CC"
+          mkdir -p src/org/reflite/tegrabuffer classes dex out assets lib/arm64-v8a
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.reflite.tegrabuffer" android:versionCode="1" android:versionName="1.0">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="32"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="Tegra Buffer Test" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:extractNativeLibs="true">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          # A deterministic, unprotected Main10 test clip, no external media.
+          python3 - <<'PY'
+          import struct
+          w,h=640,360
+          y=struct.pack('<'+'H'*(w*h),*(64+(x*876)//(w-1) for j in range(h) for x in range(w)))
+          uv=struct.pack('<'+'H'*(w*h//2),*([512]*(w*h//2)))
+          with open('ramp.yuv','wb') as f:
+              for _ in range(24): f.write(y+uv)
+          PY
+          ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p10le -video_size 640x360 -framerate 24 -i ramp.yuv -c:v libx265 -profile:v main10 -preset fast -crf 12 -x265-params pools=2:frame-threads=1 -tag:v hvc1 -movflags +faststart assets/ramp.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=profile,pix_fmt -of default=nw=1 assets/ramp.mp4
+          cat > probe.cpp <<'EOF'
+          #include <android/hardware_buffer.h>
+          #include <android/hardware_buffer_jni.h>
+          #include <jni.h>
+          #include <dlfcn.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <sys/ioctl.h>
+          #include <cerrno>
+          #include <cstring>
+          #include <cstdint>
+          #include <sstream>
+          // Shield kernel lineage-18.1 include/linux/nvmap.h ABI.
+          struct CreateHandle { int32_t fd; uint32_t handle; };
+          struct HandleParam { uint32_t handle, param; unsigned long result; };
+          static_assert(sizeof(CreateHandle)==8 && sizeof(HandleParam)==16, "arm64 ABI");
+          #define FROM_FD _IOWR('N',16,CreateHandle)
+          #define PARAM _IOWR('N',8,HandleParam)
+          #define FREE_HANDLE _IO('N',4)
+          struct NativeHandle { int version, numFds, numInts; int data[0]; };
+          using GetHandle = const NativeHandle*(*)(const AHardwareBuffer*);
+          extern "C" JNIEXPORT jstring JNICALL Java_org_reflite_tegrabuffer_MainActivity_inspect(JNIEnv* env,jclass,jobject obj) {
+            std::ostringstream out;
+            AHardwareBuffer* b=AHardwareBuffer_fromHardwareBuffer(env,obj);
+            if(!b) return env->NewStringUTF("No hardware buffer");
+            AHardwareBuffer_Desc d{}; AHardwareBuffer_describe(b,&d);
+            out<<"AHB "<<d.width<<"x"<<d.height<<" stride "<<d.stride<<" format 0x"<<std::hex<<d.format<<" usage 0x"<<d.usage<<std::dec<<"\n";
+            if(d.usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT) return env->NewStringUTF("Protected buffer: skipped");
+            void* lib=dlopen("libnativewindow.so",RTLD_NOW|RTLD_LOCAL);
+            auto get=lib?reinterpret_cast<GetHandle>(dlsym(lib,"AHardwareBuffer_getNativeHandle")):nullptr;
+            if(!get) {out<<"Native handle API unavailable\n";if(lib)dlclose(lib);return env->NewStringUTF(out.str().c_str());}
+            auto h=get(b);
+            if(!h || h->version!=12 || h->numFds<1 || h->numFds>8 || h->numInts<0 || h->numInts>256) {
+              out<<"Native handle invalid/unsupported\n";dlclose(lib);return env->NewStringUTF(out.str().c_str());
+            }
+            out<<"Native handle: "<<h->numFds<<" fd(s), "<<h->numInts<<" int(s)\n";
+            int nv=open("/dev/nvmap",O_RDWR|O_CLOEXEC);
+            if(nv<0){out<<"nvmap: "<<strerror(errno);dlclose(lib);return env->NewStringUTF(out.str().c_str());}
+            int successes=0;
+            for(int i=0;i<h->numFds;i++){
+              int fd=h->data[i];
+              if(fd<0 || fcntl(fd,F_GETFD)<0)continue;
+              CreateHandle a{fd,0};
+              if(ioctl(nv,FROM_FD,&a)<0){int e=errno;out<<"fd "<<i<<" import: "<<strerror(e)<<" ("<<e<<")\n";continue;}
+              successes++;
+              out<<"fd "<<i<<" IMPORT OK";
+              // Query size and memory kind only; do not request physical addresses.
+              for(unsigned p:{1u,5u}) {
+                HandleParam q{a.handle,p,0};
+                if(ioctl(nv,PARAM,&q)==0)out<<(p==1?" size=":" kind=")<<q.result;
+                else out<<(p==1?" size error=":" kind error=")<<errno;
+              }
+              out<<"\n";
+              // FROM_FD returns a newly installed dma-buf fd on this kernel.
+              // FREE closes that returned fd, never the borrowed original.
+              if(a.handle!=static_cast<uint32_t>(fd) && a.handle>2) {
+                if(ioctl(nv,FREE_HANDLE,static_cast<unsigned long>(a.handle))<0)out<<"release error "<<errno<<"\n";
+              }
+            }
+            close(nv);dlclose(lib);
+            out<<"Imported "<<successes<<"/"<<h->numFds<<" buffer fd(s).\n";
+            out<<"No pixel mapping or VIC submission performed.";
+            return env->NewStringUTF(out.str().c_str());
+          }
+          EOF
+          "$CC" -std=c++17 -shared -fPIC -Wall -Wextra probe.cpp -landroid -ldl -o lib/arm64-v8a/libbufferprobe.so
+          cat > src/org/reflite/tegrabuffer/MainActivity.java <<'EOF'
+          package org.reflite.tegrabuffer;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.os.SystemClock;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.ImageFormat;
+          import android.hardware.HardwareBuffer;
+          import android.content.res.AssetFileDescriptor;
+          import android.media.*;
+          import android.widget.*;
+          import java.nio.ByteBuffer;
+          public final class MainActivity extends Activity {
+            static {System.loadLibrary("bufferprobe");}
+            private static native String inspect(HardwareBuffer buffer);
+            private TextView view;
+            private volatile boolean cancelled;
+            void report(String text){runOnUiThread(()->view.setText(text));}
+            @Override public void onCreate(Bundle state){
+              super.onCreate(state);
+              getWindow().getDecorView().setSystemUiVisibility(5894);
+              ScrollView scroll=new ScrollView(this);
+              scroll.setBackgroundColor(Color.rgb(16,20,27));
+              view=new TextView(this);view.setTextColor(Color.WHITE);view.setTypeface(Typeface.MONOSPACE);
+              view.setTextSize(18);view.setPadding(32,28,32,28);scroll.addView(view);setContentView(scroll);
+              view.setText("TEGRA BUFFER TEST\nOpening Main10 decoder...");
+              new Thread(this::runTest,"buffer-test").start();
+            }
+            @Override protected void onDestroy(){cancelled=true;super.onDestroy();}
+            void runTest(){
+              MediaExtractor ex=new MediaExtractor(); MediaCodec c=null;ImageReader reader=null;
+              StringBuilder s=new StringBuilder("TEGRA BUFFER TEST v1\nSynthetic HEVC Main10, 640x360\n");
+              try(AssetFileDescriptor asset=getAssets().openFd("ramp.mp4")){
+                ex.setDataSource(asset.getFileDescriptor(),asset.getStartOffset(),asset.getLength());
+                ex.selectTrack(0);MediaFormat f=ex.getTrackFormat(0);
+                String name=null;
+                for(MediaCodecInfo i:new MediaCodecList(MediaCodecList.ALL_CODECS).getCodecInfos()){
+                  if(i.isEncoder()||!i.getName().toLowerCase(java.util.Locale.ROOT).contains("nvidia")||i.getName().contains("secure"))continue;
+                  for(String t:i.getSupportedTypes())if(t.equals("video/hevc")){name=i.getName();break;}
+                  if(name!=null)break;
+                }
+                if(name==null)throw new IllegalStateException("NVIDIA HEVC decoder unavailable");
+                s.append(name).append("\n");report(s+"Configuring opaque ImageReader...");
+                reader=ImageReader.newInstance(640,360,ImageFormat.PRIVATE,3,HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+                c=MediaCodec.createByCodecName(name);c.configure(f,reader.getSurface(),null,0);c.start();
+                MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
+                boolean done=false;int frames=0;
+                long deadline=SystemClock.elapsedRealtime()+12000;
+                while(!cancelled && SystemClock.elapsedRealtime()<deadline && frames<1){
+                  if(!done){
+                    int i=c.dequeueInputBuffer(1000);
+                    if(i>=0){ByteBuffer b=c.getInputBuffer(i);b.clear();int n=ex.readSampleData(b,0);
+                      if(n<0){c.queueInputBuffer(i,0,0,0,MediaCodec.BUFFER_FLAG_END_OF_STREAM);done=true;}
+                      else{c.queueInputBuffer(i,0,n,ex.getSampleTime(),0);ex.advance();}
+                    }
+                  }
+                  int j=c.dequeueOutputBuffer(info,5000);
+                  if(j>=0)c.releaseOutputBuffer(j,info.size>0&&(info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0);
+                  try(Image image=reader.acquireNextImage()){
+                    if(image!=null){
+                      try(HardwareBuffer hb=image.getHardwareBuffer()){
+                        if(hb!=null){s.append(inspect(hb)).append("\n");frames++;}
+                      }
+                    }
+                  }
+                }
+                if(frames==0)s.append("No decoder image received.\n");
+              }catch(Throwable e){s.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage()).append("\n");}
+              finally{if(c!=null)try{c.release();}catch(Exception ignored){} if(reader!=null)reader.close();ex.release();}
+              report(s+"\nBack to exit.");
+            }
+          }
+          EOF
+          javac --release 8 -cp "$PLATFORM" -d classes src/org/reflite/tegrabuffer/MainActivity.java
+          "$BT/d8" --min-api 29 --lib "$PLATFORM" --output dex $(find classes -name '*.class')
+          "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -A assets -0 mp4 -o unsigned.apk
+          (cd dex && zip -q ../unsigned.apk classes.dex)
+          zip -q unsigned.apk lib/arm64-v8a/libbufferprobe.so
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias tegratest -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite Tegra Buffer Test"
+          "$BT/apksigner" sign --ks test.jks --ks-pass pass:android --key-pass pass:android --out out/Tegra-Buffer-Test.apk aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs out/Tegra-Buffer-Test.apk
+          "$BT/aapt2" dump badging out/Tegra-Buffer-Test.apk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Tegra-Buffer-Test
+          path: out/Tegra-Buffer-Test.apk
+          if-no-files-found: error
