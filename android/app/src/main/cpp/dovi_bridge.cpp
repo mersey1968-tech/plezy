@@ -206,3 +206,84 @@ Java_com_edde746_plezy_exoplayer_FelLiteNative_lut(JNIEnv* env, jobject, jbyteAr
   return result;
 #endif
 }
+
+
+// COM-Lite: packed original P7 reshaping parameters for the fused GPU shader.
+// ABI: pivot counts[3], pivots[27], orders[24], polynomial/constant[96],
+// MMR[576]. A previous mapping must be resolved by ID by the caller.
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_edde746_plezy_exoplayer_ComLiteNative_mapping(JNIEnv* env, jobject, jbyteArray nal) {
+#if !DOVI_REAL_LINKED
+  return nullptr;
+#else
+  if (!nal) return nullptr;
+  jsize len=env->GetArrayLength(nal);
+  if(len<3 || len>MAX_RPU_INPUT_SIZE)return nullptr;
+  std::vector<uint8_t> data(len);
+  env->GetByteArrayRegion(nal,0,len,reinterpret_cast<jbyte*>(data.data()));
+  if(env->ExceptionCheck())return nullptr;
+  using Rpu=std::unique_ptr<DoviRpuOpaque,decltype(&dovi_rpu_free)>;
+  using Header=std::unique_ptr<const DoviRpuDataHeader,decltype(&dovi_rpu_free_header)>;
+  using Mapping=std::unique_ptr<const DoviRpuDataMapping,decltype(&dovi_rpu_free_data_mapping)>;
+  Rpu r(dovi_parse_unspec62_nalu(data.data(),data.size()),dovi_rpu_free);
+  if(!r||dovi_rpu_get_error(r.get()))return nullptr;
+  Header h(dovi_rpu_get_header(r.get()),dovi_rpu_free_header);
+  if(!h||h->guessed_profile!=7||h->use_prev_vdr_rpu_flag||h->bl_bit_depth_minus8!=2||
+     h->coefficient_data_type!=0||h->coefficient_log2_denom>48)return nullptr;
+  Mapping m(dovi_rpu_get_data_mapping(r.get()),dovi_rpu_free_data_mapping);
+  if(!m||m->num_x_partitions_minus1||m->num_y_partitions_minus1)return nullptr;
+  const double scale=double(uint64_t(1)<<h->coefficient_log2_denom);
+  auto coeff=[&](int64_t i,uint64_t frac){return float(double(i)+double(frac)/scale);};
+  constexpr int P=3,O=30,C=54,M=150,N=726;
+  std::vector<jfloat> a(N,0);
+  for(int c=0;c<3;c++){
+    const auto& x=m->curves[c];
+    if(x.num_pivots_minus2>7)return nullptr;
+    size_t n=x.num_pivots_minus2+2;
+    if(!x.pivots.data||x.pivots.len!=n)return nullptr;
+    a[c]=float(n);
+    unsigned pivot=0;
+    for(size_t i=0;i<n;i++){
+      pivot+=x.pivots.data[i];
+      if(pivot>1023||(i&&x.pivots.data[i]==0))return nullptr;
+      a[P+c*9+i]=float(pivot)/1024.0f;
+    }
+    for(size_t i=0;i<n-1;i++){
+      int piece=c*8+i;
+      if(x.mapping_idc==0){
+        auto* p=x.polynomial;
+        if(!p||i>=p->poly_order_minus1.len||i>=p->linear_interp_flag.len||
+          i>=p->poly_coef_int.len||i>=p->poly_coef.len||!p->poly_order_minus1.data||
+          !p->linear_interp_flag.data||!p->poly_coef_int.list||!p->poly_coef.list||
+          p->linear_interp_flag.data[i])return nullptr;
+        auto* ci=p->poly_coef_int.list[i];auto* cf=p->poly_coef.list[i];
+        if(p->poly_order_minus1.data[i]>1||!ci||!cf||!ci->data||!cf->data)return nullptr;
+        size_t kmax=p->poly_order_minus1.data[i]+2;
+        if(ci->len<kmax||cf->len<kmax)return nullptr;
+        for(size_t k=0;k<kmax;k++)a[C+piece*4+k]=coeff(ci->data[k],cf->data[k]);
+      }else if(x.mapping_idc==1){
+        auto* p=x.mmr;
+        if(!p||i>=p->mmr_order_minus1.len||i>=p->mmr_constant_int.len||
+           i>=p->mmr_constant.len||i>=p->mmr_coef_int.len||i>=p->mmr_coef.len||
+           !p->mmr_order_minus1.data||!p->mmr_constant_int.data||!p->mmr_constant.data||
+           !p->mmr_coef_int.list||!p->mmr_coef.list)return nullptr;
+        size_t order=p->mmr_order_minus1.data[i]+1;
+        if(order>3)return nullptr;
+        a[O+piece]=float(order);
+        a[C+piece*4]=coeff(p->mmr_constant_int.data[i],p->mmr_constant.data[i]);
+        auto* ci=p->mmr_coef_int.list[i];auto* cf=p->mmr_coef.list[i];
+        if(!ci||!cf||ci->len<order||cf->len<order||!ci->list||!cf->list)return nullptr;
+        for(size_t j=0;j<order;j++){
+          auto* ii=ci->list[j];auto* ff=cf->list[j];
+          if(!ii||!ff||ii->len<7||ff->len<7||!ii->data||!ff->data)return nullptr;
+          for(int k=0;k<7;k++)
+            a[M+piece*24+j*8+(k<3?k:k+1)]=coeff(ii->data[k],ff->data[k]);
+        }
+      }else return nullptr;
+    }
+  }
+  jfloatArray result=env->NewFloatArray(N);
+  if(result)env->SetFloatArrayRegion(result,0,N,a.data());
+  return result;
+#endif
+}
