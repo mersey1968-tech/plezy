@@ -1,0 +1,4 @@
+#pragma once
+static constexpr const char kComLiteCore[] = R"COMLITE(
+@COM_LITE_GLSL@
+)COMLITE";
