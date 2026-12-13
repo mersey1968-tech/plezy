@@ -80,7 +80,7 @@ internal object ComLiteTrial {
         try {
             check(EGL14.eglMakeCurrent(d,surf,surf,ctx))
             val st=ComLiteStage();stage=st
-            if(!st.available)return Result(0,0,"COM-Lite GPU initialization failed")
+            if(!st.available)return Result(0,0,"COM-Lite init ${st.failure}")
             GLES30.glGenTextures(1,tex,0);GLES30.glBindTexture(GLES30.GL_TEXTURE_2D,tex[0])
             GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D,1,GLES30.GL_RGBA16F,3840,2160)
             GLES30.glGenFramebuffers(1,fbo,0);GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER,fbo[0])
