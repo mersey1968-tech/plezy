@@ -25,9 +25,10 @@ internal object FelLiteNative {
 
 /** Bounded, native-P7-only experiment. Never renders EL or changes BL output. */
 internal class FelDecodeProbe {
-  private data class Au(val bytes: ByteArray, val pts: Long, val rpu: ByteArray?)
+  private data class Au(val bytes: ByteArray, val pts: Long, val rpu: ByteArray?, val base: ByteArray)
   private val lock = Any()
   private val parameterSets = mutableMapOf<Int, ByteArray>()
+  private val baseParameterSets = mutableMapOf<Int, ByteArray>()
   private val samples = ArrayList<Au>()
   private var bytes = 0
   private var started = false
@@ -47,9 +48,12 @@ internal class FelDecodeProbe {
 
   fun collect(data: ByteArray, offset: Int, length: Int, pts: Long) {
     synchronized(lock) {
-      if (finished || samples.size >= 72 || bytes >= 12 * 1024 * 1024 || length < 4) return
+      if (finished || samples.size >= 48 || bytes >= 48 * 1024 * 1024 || length < 4) return
       val end = offset + length
       val au = ByteArrayOutputStream()
+      val base = ByteArrayOutputStream()
+      var baseVcl = false
+      var baseRandomAccess = false
       var vcl = false
       var randomAccess = false
       var rpu: ByteArray? = null
@@ -60,7 +64,15 @@ internal class FelDecodeProbe {
           rpu = data.copyOfRange(start, stop)
           return
         }
-        if (outer != 63) return
+        if (outer != 63) {
+          if (outer == 62) return
+          if (outer in 32..34) baseParameterSets[outer] = byteArrayOf(0,0,0,1) + data.copyOfRange(start,stop)
+          if (outer <= 31) baseVcl = true
+          if (outer in 16..23) baseRandomAccess = true
+          base.write(byteArrayOf(0,0,0,1))
+          base.write(data,start,stop-start)
+          return
+        }
         val inner = start + 2
         val type = (data[inner].toInt() ushr 1) and 63
         if (type in 32..34) {
@@ -97,11 +109,12 @@ internal class FelDecodeProbe {
           i += 4+n
         }
       }
-      if (!vcl || (samples.isEmpty() && (!randomAccess || parameterSets.size != 3))) return
+      if (!vcl || !baseVcl || (samples.isEmpty() && (!randomAccess || !baseRandomAccess || parameterSets.size != 3 || baseParameterSets.size != 3))) return
       val payload = au.toByteArray()
-      if (bytes + payload.size > 12 * 1024 * 1024) return
-      samples.add(Au(payload, pts, rpu))
-      bytes += payload.size
+      val bl = base.toByteArray()
+      if (bytes + payload.size + bl.size > 48 * 1024 * 1024) return
+      samples.add(Au(payload, pts, rpu, bl))
+      bytes += payload.size + bl.size
       captured = samples.size
     }
   }
@@ -473,11 +486,10 @@ internal class FelDecodeProbe {
   }
 
   private fun runProbe() {
-    var codec: MediaCodec? = null
     try {
-      val collectDeadline = SystemClock.elapsedRealtime() + 3500
-      while (SystemClock.elapsedRealtime() < collectDeadline) {
-        if (synchronized(lock) { finished || samples.size >= 48 }) break
+      val deadline = SystemClock.elapsedRealtime() + 3500
+      while (SystemClock.elapsedRealtime() < deadline) {
+        if (synchronized(lock) { finished || samples.size >= 32 }) break
         Thread.sleep(40)
       }
       val snapshot = synchronized(lock) {
@@ -485,104 +497,27 @@ internal class FelDecodeProbe {
         finished = true
         val aus = samples.toList()
         samples.clear()
-        Pair(aus, (32..34).mapNotNull { parameterSets[it] }.fold(ByteArray(0)) { a, b -> a + b })
+        Triple(aus, (32..34).mapNotNull { baseParameterSets[it] }.fold(ByteArray(0)) { a,b -> a+b },
+          (32..34).mapNotNull { parameterSets[it] }.fold(ByteArray(0)) { a,b -> a+b })
       }
-      val aus = snapshot.first
-      val source = sourceDepth(parameterSets[33])
-      val tables = ResidualTables(aus)
-      if (aus.isEmpty()) { status = "No complete EL keyframe / parameter sets"; return }
+      if (snapshot.first.isEmpty()) { status = "COM-Lite no paired keyframe"; return }
+      if (android.os.Build.VERSION.SDK_INT < 28) { status = "COM-Lite requires hardware buffer API"; return }
       val name = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull {
-        !it.isEncoder && it.name.contains("nvidia", true) &&
-          !it.name.contains("secure", true) && it.supportedTypes.any { t -> t.equals("video/hevc", true) }
-      }?.name
-      if (name == null) { status = "No NVIDIA HEVC decoder found"; return }
+        !it.isEncoder && it.name.contains("nvidia", true) && !it.name.contains("secure", true) &&
+          it.supportedTypes.any { t -> t.equals("video/hevc", true) }
+      }?.name ?: run { status = "COM-Lite NVIDIA decoder unavailable"; return }
       decoderName = name
-      status = "Decoding EL"
-      val format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
-      format.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(snapshot.second))
-      format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
-      // Only request P010 when this exact decoder advertises it. Preserve the
-      // known working #57 default path otherwise, including on older Shield OS.
-      val colors = try {
-        MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first { it.name == name }
-          .getCapabilitiesForType("video/hevc").colorFormats.toList()
-      } catch (_: Exception) { emptyList<Int>() }
-      val advertisesP010 = colors.contains(54)
-      var c = MediaCodec.createByCodecName(name)
-      codec = c
-      if (advertisesP010) {
-        try {
-          format.setInteger(MediaFormat.KEY_COLOR_FORMAT, 54)
-          c.configure(format, null, null, 0)
-          c.start()
-        } catch (_: Exception) {
-          try { c.release() } catch (_: Exception) {}
-          val fallback = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
-          fallback.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(snapshot.second))
-          fallback.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
-          c = MediaCodec.createByCodecName(name)
-          codec = c
-          c.configure(fallback, null, null, 0)
-          c.start()
-        }
-      } else {
-        c.configure(format, null, null, 0)
-        c.start()
-      }
-      val readback = PixelReadback()
-      val start = SystemClock.elapsedRealtime()
-      val deadline = start + 6500
-      val info = MediaCodec.BufferInfo()
-      val pendingPts = HashMap<Long, Int>()
-      var index = 0
-      var eos = false
-      while (SystemClock.elapsedRealtime() < deadline) {
-        if (!eos) {
-          val input = c.dequeueInputBuffer(0)
-          if (input >= 0) {
-            if (index < aus.size) {
-              val sample = aus[index++]
-              val buf = c.getInputBuffer(input) ?: error("No input buffer")
-              buf.clear()
-              if (buf.remaining() < sample.bytes.size) error("EL access unit too large")
-              buf.put(sample.bytes)
-              c.queueInputBuffer(input, 0, sample.bytes.size, sample.pts, 0)
-              pendingPts[sample.pts] = (pendingPts[sample.pts] ?: 0) + 1
-            } else {
-              c.queueInputBuffer(input, 0, 0, aus.last().pts + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-              eos = true
-            }
-          }
-        }
-        val out = c.dequeueOutputBuffer(info, 10000)
-        if (out >= 0) {
-          val end = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-          if (info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-            decoded++
-            readback.inspect(c, out, info.presentationTimeUs)
-            val count = pendingPts[info.presentationTimeUs] ?: 0
-            if (count > 0) { matched++; pendingPts[info.presentationTimeUs] = count - 1 }
-          }
-          c.releaseOutputBuffer(out, false)
-          if (end) break
-        }
-      }
-      elapsedMs = SystemClock.elapsedRealtime() - start
-      // Release the first decoder before opening a second instance; BL stays active.
-      c.release()
-      codec = null
-      val surface = if (readback.tenBit == 0 && decoded > 0) {
-        val p = surfaceProbe(name, aus, snapshot.second, 54, tables)
-        // Opaque native surfaces may retain precision even if CPU P010 is unsupported.
-        if (p.contains("p10:") && !p.contains("p10:0")) p
-        else p + " | " + surfaceProbe(name, aus, snapshot.second, 34, tables)
-      } else "surface skipped"
-      status = "SPS $source bit | CF " + colors.joinToString(",") { it.toString(16) } +
-        " | " + (if (decoded > 0) readback.report() else "No EL frames") + " | " + surface + " | " + tables.report()
-    } catch (e: Exception) {
-      status = "EL decoder failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(100)}"
+      status = "COM-Lite importing opaque BL+EL"
+      val startedAt = SystemClock.elapsedRealtime()
+      val result = ComLiteTrial.run(name, snapshot.second, snapshot.third,
+        snapshot.first.map { ComLiteTrial.Unit(it.base,it.bytes,it.pts,it.rpu) })
+      elapsedMs = SystemClock.elapsedRealtime() - startedAt
+      decoded = result.el
+      matched = result.pairs
+      status = result.status
+    } catch (e: Throwable) {
+      status = "COM-Lite failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(120)}"
     } finally {
-      try { codec?.release() } catch (_: Exception) {}
       synchronized(lock) { finished = true; samples.clear() }
     }
   }
