@@ -1,6 +1,7 @@
 package com.edde746.plezy.exoplayer
 
 import android.media.MediaCodec
+import android.media.ImageReader
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.SystemClock
@@ -176,6 +177,159 @@ internal class FelDecodeProbe {
       "Y " + (if (hi >= 0) "$lo-$hi" else "n/a") + " | low2 $lowBits | #" + hash.toString(16)
   }
 
+  // SPS bit depths are coded as ue(v) values after dimensions and conformance window.
+  // Parse the original EL SPS, not the Android output format or Main10 capability.
+  private fun sourceDepth(sps: ByteArray?): String {
+    if (sps == null || sps.size < 8) return "?"
+    return try {
+      val rbsp = ByteArrayOutputStream()
+      var zeros = 0
+      for (i in 6 until sps.size) {
+        val v = sps[i].toInt() and 255
+        if (zeros >= 2 && v == 3) { zeros = 0; continue }
+        rbsp.write(v)
+        zeros = if (v == 0) zeros + 1 else 0
+      }
+      val data = rbsp.toByteArray()
+      var pos = 0
+      fun bits(n: Int): Int {
+        require(n in 0..30 && pos + n <= data.size * 8)
+        var v = 0
+        repeat(n) { v = (v shl 1) or ((data[pos / 8].toInt() ushr (7 - pos % 8)) and 1); pos++ }
+        return v
+      }
+      fun skip(n: Int) { require(pos + n <= data.size * 8); pos += n }
+      fun ue(): Int {
+        var n = 0
+        while (bits(1) == 0) { n++; require(n < 30) }
+        return (1 shl n) - 1 + bits(n)
+      }
+      skip(4)
+      val sub = bits(3)
+      skip(1)
+      skip(96) // general profile_tier_level including general_level_idc
+      val profile = BooleanArray(sub)
+      val level = BooleanArray(sub)
+      for (i in 0 until sub) { profile[i] = bits(1) != 0; level[i] = bits(1) != 0 }
+      if (sub > 0) skip((8 - sub) * 2)
+      for (i in 0 until sub) { if (profile[i]) skip(88); if (level[i]) skip(8) }
+      ue() // sps_seq_parameter_set_id
+      val chroma = ue()
+      require(chroma in 0..3)
+      if (chroma == 3) skip(1)
+      val w = ue()
+      val h = ue()
+      if (bits(1) != 0) repeat(4) { ue() }
+      val y = ue() + 8
+      val c = ue() + 8
+      require(w > 0 && h > 0 && y in 8..16 && c in 8..16)
+      "$y/$c"
+    } catch (_: Exception) { "?" }
+  }
+
+  // Separate, off-screen Surface probe. Never connects to the display or BL.
+  // A HardwareBuffer format is allocation evidence only, not proof of exact samples.
+  private fun surfaceProbe(name: String, aus: List<Au>, csd: ByteArray, request: Int): String {
+    var reader: ImageReader? = null
+    var decoder: MediaCodec? = null
+    var received = 0
+    var p010 = 0
+    var low2 = 0
+    var read = 0
+    var matchedSurface = 0
+    val formats = linkedSetOf<String>()
+    val expected = HashMap<Long, Int>()
+    try {
+      val r = ImageReader.newInstance(1920, 1080, request, 3)
+      reader = r
+      val f = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
+      f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(csd))
+      f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
+      val c = MediaCodec.createByCodecName(name)
+      decoder = c
+      c.configure(f, r.surface, null, 0)
+      c.start()
+      val info = MediaCodec.BufferInfo()
+      val limit = minOf(32, aus.size)
+      val deadline = SystemClock.elapsedRealtime() + 2800
+      var next = 0
+      var queuedEos = false
+      var outputEosAt = 0L
+      fun drain() {
+        while (true) {
+          val img = r.acquireNextImage() ?: break
+          try {
+            received++
+            val pts = img.timestamp / 1000
+            val count = expected[pts] ?: 0
+            if (count > 0) { matchedSurface++; expected[pts] = count - 1 }
+            val hardware = if (android.os.Build.VERSION.SDK_INT >= 28) img.hardwareBuffer else null
+            try {
+              formats.add("i" + img.format.toString(16) + "/h" + (hardware?.format?.toString(16) ?: "?"))
+            } finally { hardware?.close() }
+            if (img.format == 54 && img.planes.isNotEmpty()) {
+              val plane = img.planes[0]
+              val b = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+              val rect = img.cropRect
+              var samplesRead = 0
+              if (plane.pixelStride >= 2 && rect.width() > 0 && rect.height() > 0) {
+                for (gy in 0 until 8) for (gx in 0 until 8) {
+                  val x = rect.left + gx * (rect.width() - 1) / 7
+                  val y = rect.top + gy * (rect.height() - 1) / 7
+                  val i = b.position().toLong() + y.toLong() * plane.rowStride + x.toLong() * plane.pixelStride
+                  if (i < b.position() || i + 2 > b.limit()) continue
+                  val v = (b.getShort(i.toInt()).toInt() and 65535) ushr 6
+                  samplesRead++
+                  if ((v and 3) != 0) low2++
+                }
+              }
+              if (samplesRead > 0) { p010++; read += samplesRead }
+            }
+          } finally { img.close() }
+        }
+      }
+      while (SystemClock.elapsedRealtime() < deadline) {
+        drain()
+        if (!queuedEos) {
+          val i = c.dequeueInputBuffer(0)
+          if (i >= 0) {
+            if (next < limit) {
+              val au = aus[next++]
+              val b = c.getInputBuffer(i) ?: error("No surface input")
+              b.clear()
+              b.put(au.bytes)
+              c.queueInputBuffer(i, 0, au.bytes.size, au.pts, 0)
+            } else {
+              c.queueInputBuffer(i, 0, 0, aus[limit - 1].pts + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+              queuedEos = true
+            }
+          }
+        }
+        if (outputEosAt == 0L) {
+          val out = c.dequeueOutputBuffer(info, 5000)
+          if (out >= 0) {
+            val render = info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+            if (render) {
+              expected[info.presentationTimeUs] = (expected[info.presentationTimeUs] ?: 0) + 1
+              c.releaseOutputBuffer(out, info.presentationTimeUs * 1000L)
+            } else c.releaseOutputBuffer(out, false)
+            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputEosAt = SystemClock.elapsedRealtime()
+          }
+        } else {
+          if (SystemClock.elapsedRealtime() - outputEosAt > 200) break
+          Thread.sleep(5)
+        }
+      }
+      drain()
+      return "S${request.toString(16)} ${formats.joinToString(",").ifEmpty { "-" }} n$received pts$matchedSurface p10:$p010 low:$low2/$read"
+    } catch (e: Exception) {
+      return "S${request.toString(16)} ${e.javaClass.simpleName} n$received"
+    } finally {
+      try { decoder?.release() } catch (_: Exception) {}
+      try { reader?.close() } catch (_: Exception) {}
+    }
+  }
+
   private fun runProbe() {
     var codec: MediaCodec? = null
     try {
@@ -192,6 +346,7 @@ internal class FelDecodeProbe {
         Pair(aus, (32..34).mapNotNull { parameterSets[it] }.fold(ByteArray(0)) { a, b -> a + b })
       }
       val aus = snapshot.first
+      val source = sourceDepth(parameterSets[33])
       if (aus.isEmpty()) { status = "No complete EL keyframe / parameter sets"; return }
       val name = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull {
         !it.isEncoder && it.name.contains("nvidia", true) &&
@@ -205,10 +360,11 @@ internal class FelDecodeProbe {
       format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, aus.maxOf { it.bytes.size }.coerceAtLeast(256 * 1024))
       // Only request P010 when this exact decoder advertises it. Preserve the
       // known working #57 default path otherwise, including on older Shield OS.
-      val advertisesP010 = try {
+      val colors = try {
         MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first { it.name == name }
-          .getCapabilitiesForType("video/hevc").colorFormats.contains(54)
-      } catch (_: Exception) { false }
+          .getCapabilitiesForType("video/hevc").colorFormats.toList()
+      } catch (_: Exception) { emptyList<Int>() }
+      val advertisesP010 = colors.contains(54)
       var c = MediaCodec.createByCodecName(name)
       codec = c
       if (advertisesP010) {
@@ -269,7 +425,17 @@ internal class FelDecodeProbe {
         }
       }
       elapsedMs = SystemClock.elapsedRealtime() - start
-      status = if (decoded > 0) readback.report() else "No EL frames returned"
+      // Release the first decoder before opening a second instance; BL stays active.
+      c.release()
+      codec = null
+      val surface = if (readback.tenBit == 0 && decoded > 0) {
+        val p = surfaceProbe(name, aus, snapshot.second, 54)
+        // Opaque native surfaces may retain precision even if CPU P010 is unsupported.
+        if (p.contains("p10:") && !p.contains("p10:0")) p
+        else p + " | " + surfaceProbe(name, aus, snapshot.second, 34)
+      } else "surface skipped"
+      status = "SPS $source bit | CF " + colors.joinToString(",") { it.toString(16) } +
+        " | " + (if (decoded > 0) readback.report() else "No EL frames") + " | " + surface
     } catch (e: Exception) {
       status = "EL decoder failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(100)}"
     } finally {
