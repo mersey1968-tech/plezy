@@ -209,10 +209,6 @@ extension _PlexVideoControlsTrackMethods on _PlexVideoControlsState {
       subtitlesVisible: _subtitlesVisible,
       showQueueButton: playbackState.isQueueActive && widget.canNavigateMediaItems,
       onQueueItemSelected: playbackState.isQueueActive && widget.canNavigateMediaItems ? _onQueueItemSelected : null,
-      ratingKey: widget.metadata.id,
-      mediaTitle: widget.metadata.title,
-      // Online subtitle search/download disabled in Reflite. Existing tracks remain selectable.
-      subtitleSearchSupported: false,
     );
   }
 
