@@ -112,19 +112,10 @@ class SpuriousEofRecovery {
 
   /// The player reports a clean EOF when a network stream dies mid-file
   /// (#1520) — no libmpv signal distinguishes it from the real end, so
-  /// position vs best-known duration is the first discriminator (see
-  /// [classifyEofSignal]). An EOF that lands short of the duration is then
-  /// checked against the transport: for a direct-play source of known size,
-  /// ffmpeg's HTTP layer cannot end early silently — a connection that closes
-  /// short of `Content-Length` logs "Stream ends prematurely", and the
-  /// reconnect loop network VOD opens with (`stream-lavf-o` in
-  /// `_applyNetworkStreamTuning`) logs its first attempt before any backoff
-  /// — so a demuxer EOF with no transport fault anywhere behind it in this
-  /// file is the container's own end (a remux that lost the last minute of
-  /// its primary video and audio while the dub tracks run on) and runs the
-  /// normal completion flow. Returns true when the signal was spurious and
-  /// handled here (recovery started, or playback stays parked); false lets
-  /// the caller run the normal completion flow.
+  /// position vs best-known duration is the discriminator. A short EOF
+  /// always enters recovery, even if a direct-play file is byte-addressed
+  /// and has no logged transport fault. A file-size is not completion proof.
+  /// Returns true if recovery or parking handled the event.
   Future<bool> interceptEof(Player currentPlayer) async {
     // Live EOFs have their own handling, an offline file can't lose its
     // stream, and in-flight transitions already produce expected EOFs that
@@ -135,7 +126,7 @@ class SpuriousEofRecovery {
     // or re-toasting.
     if (_parked) return true;
 
-    final positionMs = currentPlayer.state.position.inMilliseconds;
+    final positionMs = currentPlayer.currentPosition.inMilliseconds;
     // One file of a stacked item ends where its span does; the player's
     // duration is the whole item's.
     final part = _partTimeline?.call()?.current;
@@ -162,14 +153,8 @@ class SpuriousEofRecovery {
       if (_parked) return true;
       if (_transportFaultSeen()) source = null;
     }
-    if (source != null && source.isByteAddressedMedia) {
-      appLogger.i(
-        'EOF at ${positionMs}ms short of the duration (playerDuration=${playerDurationMs}ms, '
-        'metadataDuration=${metadataDurationMs}ms) with no transport fault on a ${source.bytes}-byte '
-        '${source.format} source: the container ends here; treating as complete',
-      );
-      return false;
-    }
+    // A known-size, fault-free container is not proof that its selected
+    // renderers have consumed the epilogue. Recover rather than advancing.
 
     // A server stop (a Plex admin stop) ends the transfer too, so the buffer
     // running dry is that stop taking effect, not a network fault to heal:
