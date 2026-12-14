@@ -572,6 +572,17 @@ class ExoPlayerCore(private val activity: Activity) :
   private var shiningStatus = "Native"
   private var shiningEpoch = 0
 
+  // Update only the already active shader; do not reopen or preload media.
+  fun setShiningProfileLive(profile: Int): Boolean {
+    if (profile !in 1..4 || shiningView == null || shiningStatus != "Shining active") return false
+    shiningProfile = profile
+    ShiningPresentation.enhanced = shiningProfile != 1
+    ShiningPresentation.bbc = shiningProfile == 3
+    ShiningPresentation.specular = shiningProfile == 4
+    ShiningPresentation.requestedEpoch++
+    return true
+  }
+
   fun configureShining(profile: Int, hdr: Boolean) {
     shiningProfile = profile.coerceIn(0, 4)
     shiningHdr = hdr
