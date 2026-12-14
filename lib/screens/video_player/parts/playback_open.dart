@@ -1073,6 +1073,14 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     void Function(bool available)? onMediaAvailabilityChanged,
   }) async {
     final displayCriteria = result.mediaInfo?.displayCriteria;
+    if (currentPlayer is PlayerAndroid) {
+      final width = displayCriteria?.width ?? 0;
+      final height = displayCriteria?.height ?? 0;
+      final eligible = !result.isTranscoding && displayCriteria?.colorType == MediaDisplayColorType.sdr &&
+          (displayCriteria?.doviProfile ?? 0) == 0 && width > 0 && width <= 1920 &&
+          height > 0 && height <= 1080 && (width >= 960 || height >= 540);
+      await currentPlayer.setProperty('shining-preload-eligible', eligible ? 'yes' : 'no');
+    }
 
     final frameRatePlan = await _prepareFrameRateForOpen(
       currentPlayer: currentPlayer,

@@ -242,7 +242,7 @@ class ExoPlayerPlugin :
         result.success(playerCore?.setShiningProfileLive(call.argument<Number>("profile")?.toInt() ?: 4) ?: false)
       }
       "configureShining" -> runOnMain {
-        playerCore?.configureShining(call.argument<Number>("profile")?.toInt() ?: 4, call.argument<Boolean>("hdr") ?: true)
+        playerCore?.configureShining(call.argument<Number>("profile")?.toInt() ?: 4, call.argument<Boolean>("hdr") ?: true, call.argument<Boolean>("preloadEligible") ?: false)
         result.success(null)
       }
       "open" -> handleOpen(call, result)
