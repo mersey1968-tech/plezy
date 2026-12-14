@@ -25,6 +25,7 @@ class VideoTimelineBar extends StatelessWidget {
   /// If true, timestamps are shown in a row beside the slider (desktop layout).
   /// If false, timestamps are shown in a row below the slider (mobile layout).
   final bool horizontalLayout;
+  final bool cinema;
 
   /// Optional FocusNode for D-pad/keyboard navigation.
   final FocusNode? focusNode;
@@ -61,6 +62,7 @@ class VideoTimelineBar extends StatelessWidget {
     this.onScrubStart,
     this.onScrubEnd,
     this.horizontalLayout = true,
+    this.cinema = false,
     this.focusNode,
     this.onKeyEvent,
     this.onFocusChange,
@@ -122,7 +124,7 @@ class VideoTimelineBar extends StatelessWidget {
         const SizedBox(width: 12),
         Expanded(child: _buildSlider(position, duration, bufferRanges)),
         const SizedBox(width: 12),
-        _buildTimestamp(remaining),
+        _buildTimestamp(cinema ? duration : remaining),
       ],
     );
   }
@@ -155,7 +157,7 @@ class VideoTimelineBar extends StatelessWidget {
   );
 
   Widget _buildTimestamp(Duration time) {
-    return Text(formatDurationTimestamp(time), style: _timestampStyle);
+    return Text(formatDurationTimestamp(time), style: cinema ? _timestampStyle.copyWith(fontSize: 16, fontWeight: FontWeight.w400) : _timestampStyle);
   }
 
   Widget _buildRemainingTimestamp(Duration remaining) {
@@ -173,6 +175,7 @@ class VideoTimelineBar extends StatelessWidget {
   Widget _buildSlider(Duration position, Duration duration, List<BufferRange> bufferRanges) {
     return TimelineSlider(
       position: position,
+      cinema: cinema,
       duration: duration,
       bufferRanges: bufferRanges,
       chapters: chapters,

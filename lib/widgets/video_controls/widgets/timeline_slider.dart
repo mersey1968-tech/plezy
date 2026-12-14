@@ -39,6 +39,7 @@ class TimelineSlider extends StatefulWidget {
 
   /// Whether the slider is enabled for interaction.
   final bool enabled;
+  final bool cinema;
 
   /// Optional callback that returns a scrub-preview frame for a given timestamp.
   /// Plex returns [BytesScrubFrame] (BIF JPEG bytes); Jellyfin returns
@@ -66,6 +67,7 @@ class TimelineSlider extends StatefulWidget {
     this.onKeyEvent,
     this.onFocusChange,
     this.enabled = true,
+    this.cinema = false,
     this.thumbnailDataBuilder,
     this.showKeyRepeatThumbnail = false,
   });
@@ -340,6 +342,7 @@ class _TimelineSliderState extends State<TimelineSlider> {
                   padding: const EdgeInsets.symmetric(horizontal: _sliderPadding),
                   child: CustomPaint(
                     painter: BufferRangePainter(
+                      cinema: widget.cinema,
                       ranges: widget.bufferRanges,
                       duration: widget.duration,
                       chapters: widget.chaptersLoaded && widget.showChapterMarkersOnTimeline
@@ -375,9 +378,9 @@ class _TimelineSliderState extends State<TimelineSlider> {
                       // D-pad focus swaps the 4x20 handle for a shadowed knob
                       // (#2383); in pointer mode the handle always shows, and
                       // an unfocused timeline in D-pad mode shows none.
-                      thumbShape: showFocus ? const _FocusKnobThumbShape() : null,
+                      thumbShape: widget.cinema ? const RoundSliderThumbShape(enabledThumbRadius: 6, elevation: 0, pressedElevation: 0) : showFocus ? const _FocusKnobThumbShape() : null,
                       thumbSize: WidgetStatePropertyAll(
-                        (!isKeyboardMode || _isFocused) ? const Size(3, 14) : Size.zero,
+                        widget.cinema ? const Size(12, 12) : (!isKeyboardMode || _isFocused) ? const Size(3, 14) : Size.zero,
                       ),
                     ),
                     child: Slider(

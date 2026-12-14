@@ -988,6 +988,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
             onScrubStart: widget.onScrubStart,
             onScrubEnd: widget.onScrubEnd,
             horizontalLayout: true,
+            cinema: true,
             focusNode: _timelineFocusNode,
             onKeyEvent: _handleTimelineKeyEvent,
             onFocusChange: _onFocusChange,
@@ -996,7 +997,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
             showKeyRepeatThumbnail: _showKeyRepeatThumbnail,
             previewPosition: _timelineSeek.pendingPosition,
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           Focus(
             onFocusChange: _onButtonRowFocusChange,
             skipTraversal: true,
