@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../focus/card_focus_scope.dart';
 import '../../../focus/focus_theme.dart';
+import '../../../utils/platform_detector.dart';
 
 /// Focus chrome for a round player control sitting on video.
 ///
@@ -45,6 +46,17 @@ class PlayerFocusDisc extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showFocus = CardFocusScope.maybeOf(context) ?? false;
+    if (PlatformDetector.isTV()) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          shape: borderRadius == null ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: borderRadius,
+          color: showFocus ? const Color(0x887F7F7F) : Colors.transparent,
+          border: showFocus ? Border.all(color: Colors.white38, width: 0.7) : null,
+        ),
+        child: builder(context, iconColor),
+      );
+    }
     return AnimatedContainer(
       duration: FocusTheme.getAnimationDuration(context),
       curve: Curves.easeOutCubic,

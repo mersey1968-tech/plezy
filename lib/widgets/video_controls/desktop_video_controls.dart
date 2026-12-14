@@ -630,7 +630,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                           child: _buildBottomControlsContent(context, hasFrame: true),
                         ),
                         // Down arrow hint when strip content is available
-                        if (widget.useDpadNavigation && _hasStripContent)
+                        if (widget.useDpadNavigation && _hasStripContent && (!PlatformDetector.isTV() || _isLive))
                           const ContentStripHint(Symbols.keyboard_arrow_down_rounded),
                       ],
                     ),
@@ -974,7 +974,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
   /// Compact floating transport; reuse the original seek/focus callbacks.
   Widget _buildCinemaControls(bool canInteract) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(30, 0, 30, 22),
+      padding: const EdgeInsets.fromLTRB(36, 0, 36, 28),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1004,7 +1004,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
               child: DecoratedBox(
                 decoration: cinemaGlass(radius: 30),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

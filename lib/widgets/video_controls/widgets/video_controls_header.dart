@@ -57,8 +57,10 @@ class VideoControlsHeader extends StatelessWidget {
     final itemTitle = metadata.title ?? t.common.unknown;
     return Row(
       children: [
-        AppBarBackButton(style: BackButtonStyle.video, onPressed: onBack ?? () => Navigator.of(context).pop(true)),
-        const SizedBox(width: 10),
+        if (!cinema) ...[
+          AppBarBackButton(style: BackButtonStyle.video, onPressed: onBack ?? () => Navigator.of(context).pop(true)),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: cinema ? _buildCinemaTitle(itemTitle) : style == VideoHeaderStyle.singleLine
               ? _buildSingleLineTitle(itemTitle)
@@ -100,10 +102,10 @@ class VideoControlsHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Reflite', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 0.8)),
+        const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.play_arrow_rounded, color: Colors.white70, size: 20), SizedBox(width: 6), Text('Reflite', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w400, letterSpacing: 0.6))]),
         const SizedBox(height: 6),
         Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w400, letterSpacing: 0.2)),
+          style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.w400, letterSpacing: 0.2)),
       ],
     );
   }

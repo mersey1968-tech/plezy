@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:plezy/widgets/app_icon.dart';
 
 import '../../focus/focus_theme.dart';
+import '../../utils/platform_detector.dart';
 import '../../focus/focusable_wrapper.dart';
 import 'widgets/player_focus_disc.dart';
 
@@ -86,7 +87,7 @@ class VideoControlButton extends StatelessWidget {
             iconSize: iconSize,
             onPressed: onPressed,
             tooltip: tooltip,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            constraints: PlatformDetector.isTV() ? const BoxConstraints(minWidth: 42, minHeight: 42) : const BoxConstraints(minWidth: 34, minHeight: 34),
             padding: const EdgeInsets.all(3),
             visualDensity: VisualDensity.compact,
           )
@@ -132,7 +133,7 @@ class VideoControlButton extends StatelessWidget {
         checked: checked,
         autoScroll: false,
         delegateFocusBorder: true,
-        focusScale: FocusTheme.playerControlFocusScale,
+        focusScale: PlatformDetector.isTV() ? 1.0 : FocusTheme.playerControlFocusScale,
         child: PlayerFocusDisc(
           iconColor: idleColor,
           isActive: isActive,
