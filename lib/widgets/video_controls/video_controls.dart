@@ -1523,8 +1523,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                     AnimatedPositioned(
                       duration: isCinemaTv ? Duration.zero : const Duration(milliseconds: 200),
                       curve: Curves.easeInOut,
-                      left: isCinemaTv ? 30 : null,
-                      right: isCinemaTv ? null : 24,
+                      right: 24,
                       bottom: () {
                         if (!_showControls) return 16.0;
                         if (widget.chromeController.contentStripVisible) {
