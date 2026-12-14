@@ -625,7 +625,9 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
                     Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        _buildBottomControlsContent(context, hasFrame: true),
+                        RepaintBoundary(
+                          child: _buildBottomControlsContent(context, hasFrame: true),
+                        ),
                         // Down arrow hint when strip content is available
                         if (widget.useDpadNavigation && _hasStripContent)
                           const ContentStripHint(Symbols.keyboard_arrow_down_rounded),
@@ -725,8 +727,13 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
     final canInteract = _canControl && hasFrame;
     return FractionallySizedBox(
       widthFactor: PlatformDetector.isTV() ? 0.85 : 1.0,
-      child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Color(0xB83B4248),
+          borderRadius: BorderRadius.all(Radius.circular(14)),
+        ),
+        child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
         children: [
           if (_isLive && widget.captureBuffer != null) ...[
@@ -954,6 +961,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
             ),
           ),
         ],
+      ),
       ),
       ),
     );

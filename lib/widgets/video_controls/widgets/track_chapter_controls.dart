@@ -113,7 +113,7 @@ class TrackChapterControls extends StatelessWidget {
     bool? checked,
     bool isActive = false,
   }) {
-    return VideoControlButton(
+    final button = VideoControlButton(
       icon: icon,
       tooltip: tooltip,
       semanticLabel: semanticLabel,
@@ -126,6 +126,14 @@ class TrackChapterControls extends StatelessWidget {
           : null,
       onFocusChange: onFocusChange,
       onPressed: onPressed,
+    );
+    if (!PlatformDetector.isTV()) return button;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        Text(semanticLabel, style: const TextStyle(color: Colors.white, fontSize: 12)),
+      ],
     );
   }
 

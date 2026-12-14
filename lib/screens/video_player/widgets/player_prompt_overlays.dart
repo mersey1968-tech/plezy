@@ -337,7 +337,7 @@ class VideoPlayerPlayNextOverlay extends StatelessWidget {
       backdrop: backdrop,
       children: [
         // Clear region that keeps the still visible above the scrimmed text.
-        if (backdrop != null) const SizedBox(height: 42),
+        if (backdrop != null) const SizedBox(height: 36),
         _PlayNextEpisodeHeader(episode: episode),
         const SizedBox(height: 6),
         _VideoPlayerPromptActions(
@@ -425,7 +425,7 @@ class _PlayNextEpisodeHeader extends StatelessWidget {
                     children: [
                       Text(
                         t.videoControls.nextEpisode,
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 11, fontWeight: .w500),
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 13, fontWeight: .w600),
                       ),
                       if (isShuffleActive) ...[
                         const SizedBox(width: 4),
@@ -439,14 +439,14 @@ class _PlayNextEpisodeHeader extends StatelessWidget {
               if (episode.parentIndex != null && episode.index != null)
                 Text(
                   'S${episode.parentIndex} E${episode.index} · ${episode.title}',
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: .w600),
                   maxLines: 1,
                   overflow: .ellipsis,
                 )
               else
                 Text(
                   episode.title!,
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: .w600),
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: .w600),
                   maxLines: 1,
                   overflow: .ellipsis,
                 ),
@@ -548,9 +548,11 @@ class _VideoPlayerPromptShell extends StatelessWidget {
           child: _VideoPlayerPromptInteractionHold(
             chromeController: chromeController,
             focusNodes: focusNodes,
-            child: _VideoPlayerPromptCard(
-              backdrop: backdrop,
-              child: Column(mainAxisSize: .min, crossAxisAlignment: .start, children: children),
+            child: RepaintBoundary(
+              child: _VideoPlayerPromptCard(
+                backdrop: backdrop,
+                child: Column(mainAxisSize: .min, crossAxisAlignment: .start, children: children),
+              ),
             ),
           ),
         );
@@ -594,8 +596,8 @@ class _VideoPlayerPromptActions extends StatelessWidget {
                 foregroundColor: Colors.white,
                 side: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                minimumSize: const Size(0, 30),
-                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                minimumSize: const Size(0, 32),
+                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
               child: Text(cancelLabel),
             ),
@@ -617,8 +619,8 @@ class _VideoPlayerPromptActions extends StatelessWidget {
                 backgroundColor: Colors.white,
                 foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                minimumSize: const Size(0, 30),
-                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                minimumSize: const Size(0, 32),
+                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
               child: Row(mainAxisAlignment: .center, children: confirmChildren),
             ),
@@ -641,7 +643,7 @@ class _VideoPlayerPromptPosition extends StatelessWidget {
       valueListenable: chromeController,
       builder: (context, controlsShown, child) {
         return AnimatedPositioned(
-          duration: const Duration(milliseconds: 200),
+          duration: PlatformDetector.isTV() ? Duration.zero : const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
           right: 16,
           bottom: controlsShown ? 100 : 16,
@@ -665,14 +667,14 @@ class _VideoPlayerPromptCard extends StatelessWidget {
     final backdrop = this.backdrop;
     final content = Padding(padding: const EdgeInsets.all(8), child: child);
     final decoration = BoxDecoration(
-      color: Colors.black.withValues(alpha: 0.9),
-      borderRadius: const BorderRadius.all(Radius.circular(7)),
+      color: const Color(0xDC3B4248),
+      borderRadius: const BorderRadius.all(Radius.circular(12)),
     );
     if (backdrop == null) {
-      return Container(width: 224, decoration: decoration, child: content);
+      return Container(width: 264, decoration: decoration, child: content);
     }
     return Container(
-      width: 224,
+      width: 264,
       clipBehavior: Clip.antiAlias,
       decoration: decoration,
       child: Stack(
@@ -688,7 +690,7 @@ class _VideoPlayerPromptCard extends StatelessWidget {
                   colors: [
                     Colors.black.withValues(alpha: 0.05),
                     Colors.black.withValues(alpha: 0.25),
-                    Colors.black.withValues(alpha: 0.92),
+                    const Color(0xF0363D43),
                   ],
                 ),
               ),
