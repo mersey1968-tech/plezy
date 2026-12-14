@@ -74,6 +74,14 @@ s = s.replace(anchor, """    fun resetForNewMedia() {
     }
 
 """ + anchor, 1)
+# Prime the EGL surface before any decoder frame.
+old = "if (!hasVideoFrame) return"
+assert s.count(old) == 1
+s = s.replace(old, """if (!hasVideoFrame) {
+            GLES30.glClearColor(0f, 0f, 0f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            return
+        }""", 1)
 p.write_text(s)
 
 for name in ("reflite", "bbc-luts"):

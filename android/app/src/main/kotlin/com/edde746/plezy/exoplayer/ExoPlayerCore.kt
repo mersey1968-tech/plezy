@@ -60,6 +60,11 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.FilteringMediaSource
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.preload.PreloadMediaSource
+import androidx.media3.exoplayer.source.preload.PreloadException
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -574,6 +579,110 @@ class ExoPlayerCore(private val activity: Activity) :
   private var shiningReusePending = false
   private var shiningSurfaceHdr = false
   private var shiningSurfaceFps = -1f
+  private var shiningPreload: PreloadMediaSource? = null
+  private var shiningPreloadSelector: DefaultTrackSelector? = null
+  private var shiningPreloadPending = false
+  private var shiningPreloadPlay = false
+
+  private fun releaseShiningPreload() {
+    shiningPreloadPending = false
+    val source = shiningPreload
+    val selector = shiningPreloadSelector
+    shiningPreload = null
+    shiningPreloadSelector = null
+    source?.releasePreloadMediaSource()
+    exoPlayer?.playbackLooper?.let { android.os.Handler(it).post { selector?.release() } }
+  }
+
+  private fun startShiningPreload(player: ExoPlayer, source: MediaSource, startMs: Long, autoPlay: Boolean): Boolean {
+    val factory = playbackMediaSourceFactory ?: return false
+    val loadControl = observingLoadControl ?: return false
+    val meter = DefaultBandwidthMeter.getSingletonInstance(activity)
+    val generation = currentMediaGeneration
+    val adaptive = AdaptiveTrackSelection.Factory()
+    var selectedFormat: Format? = null
+    val selector = DefaultTrackSelector(activity, trackSelector!!.parameters,
+      ExoTrackSelection.Factory { definitions, bandwidth, id, timeline ->
+        val video = definitions.firstOrNull { it?.group?.type == C.TRACK_TYPE_VIDEO }
+        selectedFormat = video?.let { it.group.getFormat(it.tracks[0]) }
+        adaptive.createTrackSelections(definitions, bandwidth, id, timeline)
+      })
+    selector.init({}, meter)
+    shiningPreloadSelector = selector
+    shiningPreloadPlay = autoPlay
+    shiningPreloadPending = true
+    var formatReported = false
+    var finishStarted = false
+
+    fun finish(preload: PreloadMediaSource, format: Format?) {
+      if (disposing || !shiningPreloadPending || shiningPreload !== preload ||
+        currentMediaGeneration != generation || exoPlayer !== player || finishStarted) return
+      finishStarted = true
+      currentVideoFormat = format
+      val fps = format?.frameRate?.takeIf { it > 1f && it.isFinite() } ?: contentFrameRate
+      fun handoff() {
+        if (disposing || shiningPreload !== preload || currentMediaGeneration != generation || exoPlayer !== player) return
+        shiningPreloadPending = false
+        pendingPlayWhenReady = shiningPreloadPlay
+        player.setMediaSource(preload, startMs)
+        player.prepare()
+        player.playWhenReady = shiningPreloadPlay
+        armBufferingStallWatchdog()
+      }
+      val mode = activity.window.decorView.display?.mode
+      val hz = mode?.refreshRate ?: 0f
+      val cadenceOk = fps > 1f && kotlin.math.abs(hz - kotlin.math.round(hz / fps).coerceAtLeast(1f) * fps) <= .15f &&
+        (kotlin.math.abs(fps - 25f) >= .25f || kotlin.math.abs(hz - 50f) <= .25f)
+      if (shiningReusePending) {
+        if (format != null && shiningEligible(format) && format.width == shiningWidth && format.height == shiningHeight &&
+          kotlin.math.abs(fps - shiningSurfaceFps) < .15f && cadenceOk && shiningSurfaceHdr == shiningHdr) {
+          emitLog("info", "shining", "Preloaded compatible episode: surface retained")
+          handoff()
+          return
+        }
+        detachShining()
+      }
+      if (!shiningEligible(format) || !cadenceOk) {
+        emitLog("info", "shining", "Preload: native startup (format or cadence)")
+        handoff()
+        return
+      }
+      updateTunnelingState("preloaded Shining format")
+      shiningModeId = mode!!.modeId
+      attachShining(player, format!!, fps) {
+        val active = shiningView
+        shiningReusePending = active != null && shiningStatus == "Shining active"
+        handler.postDelayed({ handoff() }, if (active != null && shiningHdr) 500L else 0L)
+      }
+    }
+
+    val control = object : PreloadMediaSource.PreloadControl {
+      override fun onSourcePrepared(mediaSource: PreloadMediaSource) = true
+      override fun onTracksSelected(mediaSource: PreloadMediaSource): Boolean {
+        if (!formatReported) {
+          formatReported = true
+          val format = selectedFormat
+          handler.post { finish(mediaSource, format) }
+        }
+        return true
+      }
+      override fun onContinueLoadingRequested(mediaSource: PreloadMediaSource, bufferedDurationUs: Long) =
+        bufferedDurationUs < 2_000_000L
+      override fun onUsedByPlayer(mediaSource: PreloadMediaSource) {}
+      override fun onPreloadError(error: PreloadException, mediaSource: PreloadMediaSource) {
+        handler.post { finish(mediaSource, null) }
+      }
+    }
+    val preload = PreloadMediaSource.Factory(factory, control, selector, meter,
+      Array(player.rendererCount) { player.getRenderer(it).capabilities }, loadControl, player.playbackLooper)
+      .createMediaSource(source)
+    shiningPreload = preload
+    player.playWhenReady = false
+    player.stop()
+    preload.preload(startMs * 1000L)
+    handler.postDelayed({ finish(preload, null) }, 3500L)
+    return true
+  }
 
   fun setShiningProfileLive(profile: Int): Boolean {
     if (profile !in 1..4 || shiningView == null || shiningStatus != "Shining active") return false
@@ -635,7 +744,7 @@ class ExoPlayerCore(private val activity: Activity) :
   // Called on the main thread by the normal position loop. Wait until the
   // actual display cadence is stable; never negotiate a second HDMI mode here.
   private fun maybeAttachShining(player: ExoPlayer) {
-    if (disposing) return
+    if (disposing || shiningPreloadPending) return
     val f = currentVideoFormat
     if (shiningReusePending && f == null) return
     if (!shiningEligible(f)) {
@@ -671,9 +780,20 @@ class ExoPlayerCore(private val activity: Activity) :
       return
     }
     if (now - shiningStableSince < 500L) return
-    val parent = videoAspectContainer ?: return
+    attachShining(player, f, fps)
+  }
+
+  private fun attachShining(player: ExoPlayer, f: Format, fps: Float, onPrepared: (() -> Unit)? = null) {
+    val parent = videoAspectContainer ?: run { onPrepared?.invoke(); return }
     val epoch = ++shiningEpoch
     val generation = currentMediaGeneration
+    var notified = false
+    fun prepared() {
+      if (!notified) {
+        notified = true
+        onPrepared?.invoke()
+      }
+    }
     try {
       applyShiningProfile()
       val gpu = ReferenceScalerView(activity, shiningHdr && Build.VERSION.SDK_INT >= 28)
@@ -685,13 +805,13 @@ class ExoPlayerCore(private val activity: Activity) :
       shiningSurfaceFps = fps
       gpu.setSourceSize(f.width, f.height)
       gpu.onFailure = { reason ->
-        if (shiningView === gpu && epoch == shiningEpoch) failShining(reason)
+        if (shiningView === gpu && epoch == shiningEpoch) { failShining(reason); prepared() }
       }
       gpu.onSurfaceReady = ready@{ target ->
         if (disposing || shiningView !== gpu || epoch != shiningEpoch ||
           generation != currentMediaGeneration || !shiningEligible(currentVideoFormat) ||
           exoPlayer !== player) return@ready
-        if (!target.isValid) { failShining("Invalid decoder surface"); return@ready }
+        if (!target.isValid) { failShining("Invalid decoder surface"); prepared(); return@ready }
         try {
           player.setVideoSurface(target)
           surfaceView?.visibility = View.INVISIBLE
@@ -700,7 +820,8 @@ class ExoPlayerCore(private val activity: Activity) :
             gpu.holder.surface.setFrameRate(fps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
           }
           shiningStatus = "Shining active"
-        } catch (e: Exception) { failShining(e.message ?: "Surface switch failed") }
+          prepared()
+        } catch (e: Exception) { failShining(e.message ?: "Surface switch failed"); prepared() }
       }
       gpu.setZOrderMediaOverlay(false)
       FlutterOverlayHelper.applyCompositionOrder(gpu, -2)
@@ -708,9 +829,10 @@ class ExoPlayerCore(private val activity: Activity) :
       handler.postDelayed({
         if (!disposing && shiningView === gpu && epoch == shiningEpoch && shiningStatus == "Attaching") {
           failShining("GPU surface timeout")
+          prepared()
         }
       }, 5000L)
-    } catch (e: Throwable) { failShining(e.message ?: "GPU initialization failed") }
+    } catch (e: Throwable) { failShining(e.message ?: "GPU initialization failed"); prepared() }
   }
   private var loggedNativeDvSelectionKey: String? = null
   private var loggedNativeDvFirstFrame = false
@@ -1378,6 +1500,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // Player.Listener does not identify the originating MediaItem. A queued
     // callback from the replaced item must not publish tracks for the new one;
     // generation-bound unsupported-format handling lives in AnalyticsListener.
+    if (shiningPreloadPending) return
     if (tracks != exoPlayer?.currentTracks) {
       Log.d(TAG, "Ignoring stale track callback")
       return
@@ -3195,6 +3318,7 @@ class ExoPlayerCore(private val activity: Activity) :
       val mediaGeneration = mediaGenerationAt(eventTime) ?: return
       if (mediaGeneration != currentMediaGeneration) return
       hasRenderedVideoFrameForMedia = true
+      if (shiningPreload != null && !shiningPreloadPending) releaseShiningPreload()
       if (claimPlaybackOutputReady()) {
         emitLog("debug", "decoder-hang", "First frame rendered — decoder OK")
         logNativeDvFirstFrameIfNeeded()
@@ -3586,6 +3710,7 @@ class ExoPlayerCore(private val activity: Activity) :
     resumeStallRecoveryCount = 0
     loggedResumeStallCap = false
 
+    releaseShiningPreload()
     val reuse = !isLive && shiningProfile != 0 && !shiningFailed && shiningStatus == "Shining active" &&
       shiningHdr == shiningSurfaceHdr && shiningView?.decoderSurface?.isValid == true &&
       contentFrameRate > 1f && kotlin.math.abs(contentFrameRate - shiningSurfaceFps) < 0.15f &&
@@ -3722,9 +3847,13 @@ class ExoPlayerCore(private val activity: Activity) :
     renderersFactory?.beginMediaItem()
 
     exoPlayer?.apply {
-      setCurrentMediaSource(this, uri, startPositionMs)
-      prepare()
-      playWhenReady = autoPlay
+      val source = if (!isLive && shiningProfile != 0 && !activity.isInPictureInPictureMode) buildPlaybackMediaSource(uri) else null
+      val preloading = source != null && startShiningPreload(this, source, startPositionMs, autoPlay)
+      if (!preloading) {
+        setCurrentMediaSource(this, uri, startPositionMs)
+        prepare()
+        playWhenReady = autoPlay
+      }
       // Same reason as the recovery reloads: replacing the source while the previous item was
       // already buffering produces no state change, so nothing would arm the watchdog for this
       // generation. The runnable cancels itself as soon as the player is not buffering.
@@ -3977,16 +4106,19 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun play() {
+    if (shiningPreloadPending) { shiningPreloadPlay = true; return }
     pendingPlayWhenReady = null
     exoPlayer?.play()
   }
 
   fun pause() {
+    if (shiningPreloadPending) { shiningPreloadPlay = false; return }
     pendingPlayWhenReady = null
     exoPlayer?.pause()
   }
 
   fun stop() {
+    releaseShiningPreload()
     detachShining()
     shiningStableSince = 0L
     stopFrameWatchdog()
@@ -4593,6 +4725,7 @@ class ExoPlayerCore(private val activity: Activity) :
     audioTrackGroupMap.clear()
     subtitleTrackGroupMap.clear()
     exoPlayer?.clearVideoSurface()
+    releaseShiningPreload()
     detachShining(restore = false)
     exoPlayer?.removeListener(this)
     exoPlayer?.release()
