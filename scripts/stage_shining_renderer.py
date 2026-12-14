@@ -82,6 +82,10 @@ s = s.replace(old, """if (!hasVideoFrame) {
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             return
         }""", 1)
+# Keep HDR initialization diagnostics in logcat rather than on screen.
+old = "post { android.widget.Toast.makeText(context,msg,android.widget.Toast.LENGTH_LONG).show() }"
+assert s.count(old) == 1
+s = s.replace(old, 'android.util.Log.i("ShiningHDR", msg)', 1)
 p.write_text(s)
 
 for name in ("reflite", "bbc-luts"):
