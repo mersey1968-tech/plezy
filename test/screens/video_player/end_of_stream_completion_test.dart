@@ -77,7 +77,7 @@ void main() {
     // stopped at its duration and the next episode is presented.
     expect(
       classifyEofSignal(
-        positionMs: player.state.position.inMilliseconds,
+        positionMs: player.currentPosition.inMilliseconds,
         playerDurationMs: player.state.duration.inMilliseconds,
         metadataDurationMs: durationMs,
       ),

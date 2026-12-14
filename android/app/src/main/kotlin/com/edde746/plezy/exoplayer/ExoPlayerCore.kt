@@ -1374,6 +1374,17 @@ class ExoPlayerCore(private val activity: Activity) :
       Player.STATE_ENDED -> {
         stopFrameWatchdog()
         cancelBufferingStallWatchdog()
+        // Publish actual final position before EOF, not the previous polling tick.
+        exoPlayer?.let { endedPlayer ->
+          val endPosition = endedPlayer.currentPosition
+          val endDuration = endedPlayer.duration
+          if (endDuration > 0 && endDuration != C.TIME_UNSET) {
+            lastDuration = endDuration
+            delegate?.onPropertyChange("duration", endDuration / 1000.0)
+          }
+          lastPosition = endPosition
+          delegate?.onPropertyChange("time-pos", endPosition / 1000.0)
+        }
         delegate?.onPropertyChange("eof-reached", true)
         delegate?.onEvent("end-file", mapOf("reason" to "eof"))
       }

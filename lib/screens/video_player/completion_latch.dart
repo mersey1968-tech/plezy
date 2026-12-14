@@ -2,15 +2,9 @@ import 'dart:math' as math;
 import '../../providers/playback_state_provider.dart';
 import '../../services/playback_initialization_types.dart';
 
-/// Position must be within this many ms of the best-known duration for a
-/// player EOF signal to count as the real end of the media.
-///
-/// Wide enough that a transcode container ending a couple of seconds short
-/// of the server metadata duration still classifies as genuine, yet a
-/// spurious EOF that slips through inside the window lands where servers
-/// already mark the item watched (~90%), so the user outcome is unchanged.
-/// The failure this guards against (#1520) parks playback minutes short.
-const int spuriousEofToleranceMs = 10000;
+/// Only classify an actual EOF as complete if it reaches the known end.
+/// A 500ms tolerance is for final timestamp rounding, never a trigger by itself.
+const int spuriousEofToleranceMs = 500;
 
 /// How a player EOF signal should be interpreted.
 enum EofSignalClass { genuine, spurious, unknown }
