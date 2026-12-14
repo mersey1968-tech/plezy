@@ -480,15 +480,6 @@ void main() {
       expect(requests, 0);
     });
 
-    test('searchSubtitles throws on HTTP 500 instead of reporting no results', () async {
-      final failing = makeClient((_) async => http.Response('{}', 500));
-      addTearDown(failing.close);
-      await expectLater(
-        failing.searchSubtitles('item-1', language: 'en'),
-        throwsA(isA<MediaServerHttpException>().having((error) => error.statusCode, 'statusCode', 500)),
-      );
-    });
-
     test('findMatches throws on HTTP 500 instead of reporting no matches', () async {
       final failing = makeClient((_) async => http.Response('{}', 500));
       addTearDown(failing.close);

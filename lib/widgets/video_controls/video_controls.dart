@@ -147,26 +147,6 @@ List<MediaSubtitleTrack> selectableSourceSubtitleTracks(
 }
 
 @visibleForTesting
-MediaSubtitleTrack? findNewExternalSubtitleTrack(List<MediaSubtitleTrack> tracks, Set<int> existingSourceIds) {
-  for (final track in tracks) {
-    if (track.isExternal && !existingSourceIds.contains(track.id)) return track;
-  }
-  return null;
-}
-
-@visibleForTesting
-SubtitleDownloadApplyOutcome subtitleDownloadApplyOutcomeFor(PlaybackSourceChangeOutcome outcome) {
-  return switch (outcome) {
-    PlaybackSourceChangeOutcome.applied ||
-    PlaybackSourceChangeOutcome.unchanged => SubtitleDownloadApplyOutcome.applied,
-    PlaybackSourceChangeOutcome.busy => SubtitleDownloadApplyOutcome.busy,
-    PlaybackSourceChangeOutcome.superseded => SubtitleDownloadApplyOutcome.superseded,
-    PlaybackSourceChangeOutcome.unavailable => SubtitleDownloadApplyOutcome.unavailable,
-    PlaybackSourceChangeOutcome.failed => SubtitleDownloadApplyOutcome.failed,
-  };
-}
-
-@visibleForTesting
 ShaderPreset resolveShaderTogglePreset({
   required ShaderPreset currentPreset,
   required ShaderPreset savedPreset,
