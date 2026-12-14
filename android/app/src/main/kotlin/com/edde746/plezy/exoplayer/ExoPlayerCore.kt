@@ -1261,7 +1261,33 @@ class ExoPlayerCore(private val activity: Activity) :
     updateBitmapSubtitlePlaneAspect(bitmapCues)
     val outgoing = SubtitleCueLayout.layout(textCues, subtitlePositionPercent, subtitleFontSize)
     subtitleView?.setCues(outgoing)
-    bitmapSubtitleView?.setCues(bitmapCues)
+    // Reduce only bitmap subtitle geometry (PGS/VOB); retain the original
+    // subtitle plane and text/ASS rendering. Keep each cue centered on its
+    // authored position rather than shrinking toward a corner.
+    bitmapSubtitleView?.setCues(bitmapCues.map { cue ->
+      val scale = 0.70f
+      if (cue.size == Cue.DIMEN_UNSET) cue
+      else cue.buildUpon().apply {
+        setSize(cue.size * scale)
+        if (cue.position != Cue.DIMEN_UNSET) {
+          val shift = cue.size * (1f - scale) / 2f
+          when (cue.positionAnchor) {
+            Cue.ANCHOR_TYPE_START -> setPosition(cue.position + shift)
+            Cue.ANCHOR_TYPE_END -> setPosition(cue.position - shift)
+          }
+        }
+        if (cue.bitmapHeight != Cue.DIMEN_UNSET) {
+          setBitmapHeight(cue.bitmapHeight * scale)
+          if (cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION) {
+            val shift = cue.bitmapHeight * (1f - scale) / 2f
+            when (cue.lineAnchor) {
+              Cue.ANCHOR_TYPE_START -> setLine(cue.line + shift, cue.lineType)
+              Cue.ANCHOR_TYPE_END -> setLine(cue.line - shift, cue.lineType)
+            }
+          }
+        }
+      }.build()
+    })
   }
 
   private fun updateBitmapSubtitlePlaneAspect(bitmapCues: List<Cue>) {
