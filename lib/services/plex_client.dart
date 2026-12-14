@@ -1508,8 +1508,7 @@ class PlexClient
     required bool forced,
     required String providerTitle,
   }) async {
-    return _wrapBoolApiCall(
-      () => _http.put(
+    final response = await _http.put(
         '/library/metadata/$ratingKey/subtitles',
         queryParameters: {
           'key': key,
@@ -1519,9 +1518,9 @@ class PlexClient
           'forced': forced ? 1 : 0,
           'providerTitle': providerTitle,
         },
-      ),
-      'Failed to download subtitle',
-    );
+      );
+    throwIfHttpError(response);
+    return response.statusCode >= 200 && response.statusCode < 300;
   }
 
   /// Search across all libraries including individually shared items.

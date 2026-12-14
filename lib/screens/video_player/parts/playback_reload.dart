@@ -128,7 +128,27 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
       } catch (_) {}
     }
 
-    if (newSubtitleChoice != null && newMediaIndex == null && newPreset == null && newAudioStreamId == null) {
+    // Newly downloaded streams are absent from the playback-start catalog.
+    // Resolve their identity against fresh Plex metadata before source switching.
+    var subtitleCatalog = _currentMediaInfo;
+    final newId = newSubtitleChoice?.sourceStreamId;
+    final missingDownloadedTrack = newId != null &&
+        !(subtitleCatalog?.subtitleTracks.any((row) => row.id == newId) ?? false);
+    if (missingDownloadedTrack && streamSelectClient != null) {
+      try {
+        final fresh = await streamSelectClient.getVideoPlaybackData(
+          _currentMetadata.id,
+          position: currentPlayer.state.position,
+          forceRefresh: true,
+        );
+        if (!isCurrentSourceSwitch()) return PlaybackSourceChangeOutcome.superseded;
+        subtitleCatalog = fresh.mediaInfo ?? subtitleCatalog;
+      } catch (e) {
+        appLogger.w('Unable to refresh downloaded subtitle identity', error: e);
+      }
+    }
+
+    if (!missingDownloadedTrack && newSubtitleChoice != null && newMediaIndex == null && newPreset == null && newAudioStreamId == null) {
       try {
         final selected = await _selectSourceSubtitleLocally(
           currentPlayer,
@@ -157,7 +177,7 @@ extension _VideoPlayerReloadMethods on VideoPlayerScreenState {
         : newSubtitleChoice.isOff
         ? const SubtitlePreference.off()
         : SubtitlePreference.trackOrNull(
-            PlaybackSubtitleResolver.preferredTrackForSource(_currentMediaInfo, newSubtitleChoice.sourceStreamId!),
+            PlaybackSubtitleResolver.preferredTrackForSource(subtitleCatalog, newSubtitleChoice.sourceStreamId!),
           );
     final effectiveMediaSourceId = newMediaIndex != null
         ? PlaybackSession.mediaSourceIdForIndex(_availableVersions, effectiveMediaIndex) ?? _requestedMediaSourceId

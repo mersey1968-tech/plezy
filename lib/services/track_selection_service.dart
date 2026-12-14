@@ -9,6 +9,7 @@ import '../media/media_source_info.dart';
 import '../utils/future_extensions.dart';
 import '../utils/app_logger.dart';
 import '../utils/language_codes.dart';
+import '../utils/codec_utils.dart';
 import '../utils/subtitle_forced_semantics.dart';
 import 'subtitle_preference.dart';
 
@@ -1109,6 +1110,19 @@ class TrackSelectionService {
         );
 
         if (matchedMpvTrack != null) {
+          // Prefer a text track of the same language and forced class when
+          // the server's automatic selection is a bitmap. Explicit navigation
+          // preferences and Off have already been handled above.
+          if (CodecUtils.isImageSubtitleCodec(matchedMpvTrack.codec)) {
+            final textAlternative = availableTracks.where((track) =>
+                track.id != 'no' &&
+                CodecUtils.isTextSubtitleCodec(track.codec) &&
+                _languagesMatch(track.language, matchedMpvTrack.language) &&
+                track.effectiveForced == matchedMpvTrack.effectiveForced).firstOrNull;
+            if (textAlternative != null) {
+              return TrackSelectionResult(textAlternative, TrackSelectionPriority.serverSelected);
+            }
+          }
           return TrackSelectionResult(matchedMpvTrack, TrackSelectionPriority.serverSelected);
         }
         // A server-selected row the native player has not produced yet must

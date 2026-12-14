@@ -270,6 +270,10 @@ class ExoPlayerPlugin :
       )
       "getStats" -> handleGetStats(result)
       "getPlayerType" -> result.success(if (usingMpvFallback) "mpv" else "exoplayer")
+      "setBitmapSubtitleScale" -> runOnMain {
+        playerCore?.setBitmapSubtitleScale(call.argument<Number>("scale")?.toFloat() ?: 0.7f)
+        result.success(null)
+      }
       "setSubtitleStyle" -> handleSetSubtitleStyle(call, result)
       "setBoxFitMode" -> handleSetBoxFitMode(call, result)
       "setVideoZoom" -> handleSetVideoZoom(call, result)

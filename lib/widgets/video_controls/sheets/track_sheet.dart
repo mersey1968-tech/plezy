@@ -10,6 +10,7 @@ import '../widgets/sync_offset_control.dart';
 import '../../../services/track_selection_service.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../utils/track_label_builder.dart';
+import '../../../utils/codec_utils.dart';
 import '../../../widgets/app_icon.dart';
 import '../../../widgets/focusable_list_tile.dart';
 import '../../../widgets/overlay_sheet.dart';
@@ -384,6 +385,33 @@ class _SubtitleColumn extends StatelessWidget {
       initialIndex: selectedIndex,
       footer: [
         ..._buildSubtitleSearchFooter(context, trackControlsState),
+        if (trackControlsState.canControl && player.playerType == 'exoplayer' &&
+            selectedSub != null && CodecUtils.isImageSubtitleCodec(selectedSub.codec))
+          FocusableListTile(
+            title: const Text('Bitmap subtitle size'),
+            onTap: () {
+              OverlaySheetController.of(context).push(
+                builder: (sheetContext) => BaseVideoControlSheet(
+                  title: 'Bitmap subtitle size',
+                  icon: Symbols.subtitles_rounded,
+                  onBack: () => OverlaySheetController.of(sheetContext).pop(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final option in const [('Small · 70%', '0.7'), ('Medium · 85%', '0.85'), ('Original · 100%', '1.0')])
+                        FocusableListTile(
+                          title: Text(option.$1),
+                          onTap: () async {
+                            await player.setProperty('bitmap-subtitle-scale', option.$2);
+                            if (sheetContext.mounted) OverlaySheetController.of(sheetContext).pop();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         if (trackControlsState.canControl &&
             !trackControlsState.isLive &&
             !trackControlsState.burnsSelectedSubtitle &&

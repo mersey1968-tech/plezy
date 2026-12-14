@@ -225,7 +225,7 @@ class _SubtitleSearchSheetState extends State<SubtitleSearchSheet> with Controll
       }
     } catch (e) {
       if (!mounted) return;
-      showErrorSnackBar(context, t.videoControls.subtitleDownloadFailed);
+      showErrorSnackBar(context, '${t.videoControls.subtitleDownloadFailed}: ${localizedErrorReason(e)}');
       setState(() => _downloadingKey = null);
     }
   }

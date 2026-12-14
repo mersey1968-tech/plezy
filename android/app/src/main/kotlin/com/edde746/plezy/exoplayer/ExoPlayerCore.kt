@@ -1455,13 +1455,25 @@ class ExoPlayerCore(private val activity: Activity) :
     renderSubtitleCues(incoming)
   }
 
+  private var bitmapSubtitleScale = 0.7f
+
+  fun setBitmapSubtitleScale(scale: Float) {
+    bitmapSubtitleScale = scale.coerceIn(0.5f, 1f)
+    renderSubtitleCues(lastSubtitleCues)
+  }
+
   private fun renderSubtitleCues(cues: List<Cue>) {
     val textCues = cues.filter { it.bitmap == null }
     val bitmapCues = cues.filter { it.bitmap != null }
     updateBitmapSubtitlePlaneAspect(bitmapCues)
     val outgoing = SubtitleCueLayout.layout(textCues, subtitlePositionPercent, subtitleFontSize)
     subtitleView?.setCues(outgoing)
-    bitmapSubtitleView?.setCues(bitmapCues)
+    bitmapSubtitleView?.setCues(bitmapCues.map { cue ->
+      if (cue.size == Cue.DIMEN_UNSET || bitmapSubtitleScale == 1f) cue
+      else cue.buildUpon().setSize(cue.size * bitmapSubtitleScale).apply {
+        if (cue.bitmapHeight != Cue.DIMEN_UNSET) setBitmapHeight(cue.bitmapHeight * bitmapSubtitleScale)
+      }.build()
+    })
   }
 
   private fun updateBitmapSubtitlePlaneAspect(bitmapCues: List<Cue>) {

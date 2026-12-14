@@ -310,6 +310,11 @@ class PlayerAndroid extends PlayerBase {
   Future<void> setProperty(String name, String value) async {
     if (disposed) return;
     switch (name) {
+      case 'bitmap-subtitle-scale':
+        if (initialized && !usingMpvFallback) {
+          await invoke('setBitmapSubtitleScale', {'scale': double.tryParse(value) ?? 0.7});
+        }
+        break;
       case 'pause':
         if (value == 'yes') {
           await pause();
