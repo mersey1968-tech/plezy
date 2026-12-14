@@ -257,3 +257,12 @@ class WatchPatchPromotionNotifier extends BaseNotifier<WatchPatchPromotion> {
     notify(WatchPatchPromotion(patchId));
   }
 }
+
+/// Signals that the server accepted the final progress report for an item.
+/// Separate from watch patches: a completed episode may already be marked
+/// watched, and replaying that semantic event would duplicate side effects.
+class PlaybackHomeRefreshNotifier extends BaseNotifier<MediaItem> {
+  static final _instance = PlaybackHomeRefreshNotifier._();
+  factory PlaybackHomeRefreshNotifier() => _instance;
+  PlaybackHomeRefreshNotifier._();
+}

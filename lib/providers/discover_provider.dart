@@ -129,6 +129,15 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       itemIds: () => _watchedIds,
       onEvent: _onWatchStateChanged,
     );
+    _playbackHomeSubscription = PlaybackHomeRefreshNotifier().stream.listen((item) {
+      if (isDisposed || isProfileBinding()) return;
+      final serverId = serverIdOrNull(item.serverId);
+      if (serverId == null || _multiServer.getClientForServer(serverId) == null) return;
+      // A terminal report can arrive after the route-pop refresh, or after
+      // a completed episode was evicted from the watched-items filter.
+      ++_contentRevision;
+      unawaited(refreshContinueWatching());
+    });
     _deletionSubscription = subscribeToHierarchicalEvents<DeletionEvent>(
       notifier: DeletionNotifier(),
       mounted: () => !isDisposed,
@@ -222,6 +231,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   final Future<void> Function(String profileId, List<MediaServerClient> clients)? _syncServerSourcesOverride;
 
   StreamSubscription<WatchStateEvent>? _watchStateSubscription;
+  StreamSubscription<MediaItem>? _playbackHomeSubscription;
   StreamSubscription<DeletionEvent>? _deletionSubscription;
 
   List<MediaItem> _onDeck = [];
@@ -1206,6 +1216,8 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     _libraries.removeListener(_onLibrariesChanged);
     _watchStateSubscription?.cancel();
     _watchStateSubscription = null;
+    _playbackHomeSubscription?.cancel();
+    _playbackHomeSubscription = null;
     _deletionSubscription?.cancel();
     _deletionSubscription = null;
     _libraryEventSubscription?.cancel();

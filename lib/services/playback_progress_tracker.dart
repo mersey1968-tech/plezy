@@ -469,6 +469,9 @@ class PlaybackProgressTracker {
             force: true,
             serverAcknowledged: _stoppedProgressServerAcknowledged,
           );
+          if (_stoppedProgressServerAcknowledged) {
+            PlaybackHomeRefreshNotifier().notify(metadata);
+          }
         }
       } else {
         // Fire-and-forget for playing/paused — avoid blocking the Dart event loop
