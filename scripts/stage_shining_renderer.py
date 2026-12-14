@@ -76,6 +76,15 @@ s = s.replace(anchor, """    fun resetForNewMedia() {
 p.write_text(s)
 
 s = p.read_text()
+# Prime the HDR EGL surface before the first decoded frame, so a cold
+# HDMI switch can settle before the visible picture starts.
+old = "if (!hasVideoFrame) return"
+assert s.count(old) == 1
+s = s.replace(old, """if (!hasVideoFrame) {
+            GLES30.glClearColor(0f, 0f, 0f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            return
+        }""", 1)
 # Keep HDR initialization diagnostics in logcat rather than on screen.
 old = "post { android.widget.Toast.makeText(context,msg,android.widget.Toast.LENGTH_LONG).show() }"
 assert s.count(old) == 1

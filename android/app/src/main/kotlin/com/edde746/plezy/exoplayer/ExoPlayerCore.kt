@@ -603,7 +603,8 @@ class ExoPlayerCore(private val activity: Activity) :
     var readySince = 0L
     var lastMode = -1
     var fallback = false
-    val settleMs = if (shiningHdr) 3000L else 100L
+    // HDMI settling is done before decoder handoff, not on a visible frame.
+    val settleMs = 0L
     val check = object : Runnable {
       override fun run() {
         if (disposing || !shiningStartupHeld || ticket != shiningStartupTicket ||
@@ -720,7 +721,18 @@ class ExoPlayerCore(private val activity: Activity) :
       attachShining(player, format!!, fps) {
         val active = shiningView
         shiningReusePending = active != null && shiningStatus == "Shining active"
-        handoff(active?.takeIf { shiningStatus == "Shining active" })
+        val preparedGpu = active?.takeIf { shiningStatus == "Shining active" }
+        if (preparedGpu != null && shiningHdr) {
+          // The EGL surface is primed to black before any media frame.
+          // Allow the cold HDR mode switch to settle before the first frame.
+          handler.postDelayed({
+            if (currentMediaGeneration == generation && shiningPreload === preload && !disposing) {
+              handoff(preparedGpu.takeIf { shiningView === it && shiningStatus == "Shining active" })
+            }
+          }, 3000L)
+        } else {
+          handoff(preparedGpu)
+        }
       }
     }
 
@@ -819,7 +831,7 @@ class ExoPlayerCore(private val activity: Activity) :
   private fun maybeAttachShining(player: ExoPlayer) {
     if (disposing || shiningPreloadPending) return
     val f = currentVideoFormat
-    if (shiningReusePending && f == null) return
+    if (f == null && shiningView != null && (shiningReusePending || player.playbackState != Player.STATE_READY)) return
     if (!shiningEligible(f)) {
       if (shiningView != null) detachShining()
       shiningStableSince = 0L
@@ -1658,7 +1670,8 @@ class ExoPlayerCore(private val activity: Activity) :
         shiningStableSince = 0L
       }
     }
-    if (!shiningReusePending && !shiningEligible(currentVideoFormat) && shiningView != null) detachShining()
+    // Empty track snapshots during renderer reselection are not a format change.
+    if (!shiningReusePending && currentVideoFormat != null && !shiningEligible(currentVideoFormat) && shiningView != null) detachShining()
     if (audioGroup != null) {
       val af = audioGroup.mediaTrackGroup.getFormat(0)
       emitLog("info", "tracks", "Audio: ${formatAudioSummary(af)}")
@@ -3825,7 +3838,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
     cancelShiningStartupHold()
     releaseShiningPreload()
-    // Unknown or native/HDR/4K sources never enter the Shining preload path.
+    // Known dimensions permit preloading when SDR tags are absent; the actual selected format is validated before handoff.
     val reuse = shiningPreloadEligibleHint && !isLive && shiningProfile != 0 && !shiningFailed && shiningStatus == "Shining active" &&
       shiningHdr == shiningSurfaceHdr && shiningView?.decoderSurface?.isValid == true &&
       contentFrameRate > 1f && kotlin.math.abs(contentFrameRate - shiningSurfaceFps) < 0.15f &&
