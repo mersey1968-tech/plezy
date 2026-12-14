@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'models.dart';
 import 'player/player.dart';
+import 'player/platform/player_android.dart';
 import 'player/video_rect_support.dart';
 
 /// Video widget for displaying player output.
@@ -51,12 +52,36 @@ class _VideoState extends State<Video> {
   int _sentBottom = 0;
   double _sentDevicePixelRatio = 0;
   bool _hasFirstFrame = false;
+  bool _shiningPending = false;
+  int _revealGeneration = 0;
+
+  void _startShiningReveal() {
+    final generation = ++_revealGeneration;
+    final p = widget.player;
+    _shiningPending = p is PlayerAndroid && !p.usingMpvFallback;
+    if (!_shiningPending || !_hasFirstFrame || p is! PlayerAndroid) return;
+    unawaited(() async {
+      try {
+        final deadline = DateTime.now().add(const Duration(seconds: 7));
+        while (mounted && generation == _revealGeneration && DateTime.now().isBefore(deadline)) {
+          if (await p.shiningStartupReady().timeout(const Duration(seconds: 1))) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      } catch (_) {
+        // A replaced or unresponsive core must not strand the cover.
+      }
+      if (mounted && generation == _revealGeneration) {
+        setState(() => _shiningPending = false);
+      }
+    }());
+  }
   StreamSubscription<void>? _playbackRestartSubscription;
 
   @override
   void initState() {
     super.initState();
     _hasFirstFrame = widget.hasFirstFrame?.value ?? false;
+    _startShiningReveal();
     widget.hasFirstFrame?.addListener(_syncExternalFirstFrame);
     _listenForPlaybackRestart();
   }
@@ -71,6 +96,7 @@ class _VideoState extends State<Video> {
       _syncExternalFirstFrame();
     }
     if (oldWidget.player != widget.player) {
+      _startShiningReveal();
       _listenForPlaybackRestart();
       _syncExternalFirstFrame();
       // The cache describes the old player's native surface. Keeping it would
@@ -83,6 +109,7 @@ class _VideoState extends State<Video> {
 
   @override
   void dispose() {
+    ++_revealGeneration;
     widget.hasFirstFrame?.removeListener(_syncExternalFirstFrame);
     _playbackRestartSubscription?.cancel();
     super.dispose();
@@ -110,13 +137,16 @@ class _VideoState extends State<Video> {
 
   void _setHasFirstFrame(bool value) {
     if (_hasFirstFrame == value || !mounted) return;
-    setState(() => _hasFirstFrame = value);
+    setState(() {
+      _hasFirstFrame = value;
+      _startShiningReveal();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: _hasFirstFrame ? Colors.transparent : widget.backgroundColor,
+      color: _hasFirstFrame && !_shiningPending ? Colors.transparent : widget.backgroundColor,
       child: Stack(
         fit: StackFit.expand,
         children: [

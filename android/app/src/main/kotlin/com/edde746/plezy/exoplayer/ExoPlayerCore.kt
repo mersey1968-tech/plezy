@@ -571,6 +571,32 @@ class ExoPlayerCore(private val activity: Activity) :
   private var shiningHeight = 0
   private var shiningStatus = "Native"
   private var shiningEpoch = 0
+  private var shiningRevealDeadline = 0L
+
+  // This gates presentation only, not decoder readiness or AFR.
+  fun shiningStartupReady(): Boolean {
+    if (disposing || !shiningEligible(currentVideoFormat)) return true
+    if (shiningStatus == "Shining active" && ShiningPresentation.confirmedEpoch == ShiningPresentation.requestedEpoch) return true
+    val now = android.os.SystemClock.uptimeMillis()
+    if (shiningRevealDeadline == 0L) shiningRevealDeadline = now + 5000L
+    if (now < shiningRevealDeadline) return false
+    failShining("Startup presentation timeout")
+    return true
+  }
+
+  fun setShiningProfileLive(profile: Int): Boolean {
+    if (profile !in 1..4 || shiningView == null || shiningStatus != "Shining active") return false
+    shiningProfile = profile
+    applyShiningProfile()
+    return true
+  }
+
+  private fun applyShiningProfile() {
+    ShiningPresentation.enhanced = shiningProfile != 1
+    ShiningPresentation.bbc = shiningProfile == 3
+    ShiningPresentation.specular = shiningProfile == 4
+    ShiningPresentation.requestedEpoch++
+  }
 
   fun configureShining(profile: Int, hdr: Boolean) {
     shiningProfile = profile.coerceIn(0, 4)
@@ -656,10 +682,7 @@ class ExoPlayerCore(private val activity: Activity) :
     val epoch = ++shiningEpoch
     val generation = currentMediaGeneration
     try {
-      ShiningPresentation.enhanced = shiningProfile != 1
-      ShiningPresentation.bbc = shiningProfile == 3
-      ShiningPresentation.specular = shiningProfile == 4
-      ShiningPresentation.requestedEpoch++
+      applyShiningProfile()
       val gpu = ReferenceScalerView(activity, shiningHdr && Build.VERSION.SDK_INT >= 28)
       shiningView = gpu
       shiningWidth = f.width
@@ -3556,6 +3579,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
     detachShining()
     shiningFailed = false
+    shiningRevealDeadline = 0L
     shiningStableSince = 0L
     shiningModeId = -1
     shiningStatus = "Native"
