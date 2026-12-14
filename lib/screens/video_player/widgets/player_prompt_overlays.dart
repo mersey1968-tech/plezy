@@ -106,6 +106,13 @@ class VideoPlayerBufferingOverlay extends StatelessWidget {
               valueListenable: hasFirstFrame,
               builder: (context, hasFrame, child) {
                 if ((!buffering && hasFrame) || isExiting.value) return const SizedBox.shrink();
+                // TV: no visual buffering popup, including during episode
+                // startup. Retain black until the first frame is available.
+                if (PlatformDetector.isTV()) {
+                  return hasFrame ? const SizedBox.shrink() : const Positioned.fill(
+                    child: IgnorePointer(child: ColoredBox(color: Colors.black)),
+                  );
+                }
                 return Positioned.fill(
                   child: IgnorePointer(
                     child: Center(
