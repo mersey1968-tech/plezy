@@ -1,0 +1,37 @@
+name: Reflite source cleanup audit
+on:
+  push:
+    branches: [reflite-b54-clean-only]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Resolve pinned dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+      - name: Scan removed feature references
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -n -E 'PlexSubtitleSearchResult|SubtitleDownloadApplyOutcome|SubtitleSearchSheet|onSubtitleDownloaded|_autoSkipProgress|_autoSkipActive|_shouldShowAutoSkip|findNewExternalSubtitleTrack' -- lib test; then
+            echo 'Orphaned removed-feature references remain'
+            exit 1
+          fi
+      - name: Analyze Dart source for errors and unused declarations
+        if: always()
+        run: flutter analyze --no-pub
+      - name: Subtitle, controls and playback completion regression tests
+        if: always()
+        run: flutter test --reporter expanded test/screens/video_player/completion_latch_test.dart test/screens/video_player/end_of_stream_completion_test.dart test/screens/video_player/spurious_eof_recovery_test.dart test/widgets/track_sheet_test.dart test/widgets/video_controls_test.dart test/services/plex_client_http_contract_test.dart
