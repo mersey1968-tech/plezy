@@ -26,7 +26,6 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
   /// forcing the full transport controls to reappear.
   void _hideChromeForSwappedItem() {
     if (!mounted) return;
-    _chromeController.takePlayPauseFocus();
     _chromeController.hide(ignoreHolds: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _isExiting.value || ModalRoute.of(context)?.isCurrent != true) return;
@@ -80,6 +79,7 @@ extension _VideoPlayerEpisodeNavigationMethods on VideoPlayerScreenState {
       _episode.showPlayNextDialog = false;
     });
 
+    _hideChromeForSwappedItem();
     final outcome = await _navigateToEpisode(_episode.next!);
     if (outcome == MediaReloadOutcome.failed) {
       _presentPlayNextRetryPrompt(wasAtCompletion: wasAtCompletion);

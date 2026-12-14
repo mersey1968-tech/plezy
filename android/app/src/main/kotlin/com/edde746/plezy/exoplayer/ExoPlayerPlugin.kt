@@ -238,6 +238,9 @@ class ExoPlayerPlugin :
     when (call.method) {
       "initialize" -> handleInitialize(call, result)
       "dispose" -> handleDispose(call, result)
+      "setShiningProfileLive" -> runOnMain {
+        result.success(playerCore?.setShiningProfileLive(call.argument<Number>("profile")?.toInt() ?: 4) ?: false)
+      }
       "configureShining" -> runOnMain {
         playerCore?.configureShining(call.argument<Number>("profile")?.toInt() ?: 4, call.argument<Boolean>("hdr") ?: true)
         result.success(null)

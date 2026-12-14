@@ -571,6 +571,20 @@ class ExoPlayerCore(private val activity: Activity) :
   private var shiningHeight = 0
   private var shiningStatus = "Native"
   private var shiningEpoch = 0
+  private var shiningReusePending = false
+  private var shiningSurfaceHdr = false
+  private var shiningSurfaceFps = -1f
+
+  // Update only the already active shader; do not reopen or preload media.
+  fun setShiningProfileLive(profile: Int): Boolean {
+    if (profile !in 1..4 || shiningView == null || shiningStatus != "Shining active") return false
+    shiningProfile = profile
+    ShiningPresentation.enhanced = shiningProfile != 1
+    ShiningPresentation.bbc = shiningProfile == 3
+    ShiningPresentation.specular = shiningProfile == 4
+    ShiningPresentation.requestedEpoch++
+    return true
+  }
 
   fun configureShining(profile: Int, hdr: Boolean) {
     shiningProfile = profile.coerceIn(0, 4)
@@ -590,6 +604,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private fun detachShining(restore: Boolean = true) {
+    shiningReusePending = false
     shiningEpoch++
     val old = shiningView ?: return
     shiningView = null
@@ -619,6 +634,7 @@ class ExoPlayerCore(private val activity: Activity) :
   private fun maybeAttachShining(player: ExoPlayer) {
     if (disposing) return
     val f = currentVideoFormat
+    if (shiningReusePending && f == null) return
     if (!shiningEligible(f)) {
       if (shiningView != null) detachShining()
       shiningStableSince = 0L
@@ -665,6 +681,8 @@ class ExoPlayerCore(private val activity: Activity) :
       shiningWidth = f.width
       shiningHeight = f.height
       shiningStatus = "Attaching"
+      shiningSurfaceHdr = shiningHdr
+      shiningSurfaceFps = fps
       gpu.setSourceSize(f.width, f.height)
       gpu.onFailure = { reason ->
         if (shiningView === gpu && epoch == shiningEpoch) failShining(reason)
@@ -1261,7 +1279,33 @@ class ExoPlayerCore(private val activity: Activity) :
     updateBitmapSubtitlePlaneAspect(bitmapCues)
     val outgoing = SubtitleCueLayout.layout(textCues, subtitlePositionPercent, subtitleFontSize)
     subtitleView?.setCues(outgoing)
-    bitmapSubtitleView?.setCues(bitmapCues)
+    // Reduce only bitmap subtitle geometry (PGS/VOB); retain the original
+    // subtitle plane and text/ASS rendering. Keep each cue centered on its
+    // authored position rather than shrinking toward a corner.
+    bitmapSubtitleView?.setCues(bitmapCues.map { cue ->
+      val scale = 0.70f
+      if (cue.size == Cue.DIMEN_UNSET) cue
+      else cue.buildUpon().apply {
+        setSize(cue.size * scale)
+        if (cue.position != Cue.DIMEN_UNSET) {
+          val shift = cue.size * (1f - scale) / 2f
+          when (cue.positionAnchor) {
+            Cue.ANCHOR_TYPE_START -> setPosition(cue.position + shift)
+            Cue.ANCHOR_TYPE_END -> setPosition(cue.position - shift)
+          }
+        }
+        if (cue.bitmapHeight != Cue.DIMEN_UNSET) {
+          setBitmapHeight(cue.bitmapHeight * scale)
+          if (cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION) {
+            val shift = cue.bitmapHeight * (1f - scale) / 2f
+            when (cue.lineAnchor) {
+              Cue.ANCHOR_TYPE_START -> setLine(cue.line + shift, cue.lineType)
+              Cue.ANCHOR_TYPE_END -> setLine(cue.line - shift, cue.lineType)
+            }
+          }
+        }
+      }.build()
+    })
   }
 
   private fun updateBitmapSubtitlePlaneAspect(bitmapCues: List<Cue>) {
@@ -1348,6 +1392,17 @@ class ExoPlayerCore(private val activity: Activity) :
       Player.STATE_ENDED -> {
         stopFrameWatchdog()
         cancelBufferingStallWatchdog()
+        // Publish actual final position before EOF, not the previous polling tick.
+        exoPlayer?.let { endedPlayer ->
+          val endPosition = endedPlayer.currentPosition
+          val endDuration = endedPlayer.duration
+          if (endDuration > 0 && endDuration != C.TIME_UNSET) {
+            lastDuration = endDuration
+            delegate?.onPropertyChange("duration", endDuration / 1000.0)
+          }
+          lastPosition = endPosition
+          delegate?.onPropertyChange("time-pos", endPosition / 1000.0)
+        }
         delegate?.onPropertyChange("eof-reached", true)
         delegate?.onEvent("end-file", mapOf("reason" to "eof"))
       }
@@ -1390,7 +1445,21 @@ class ExoPlayerCore(private val activity: Activity) :
     } else {
       currentVideoFormat = null
     }
-    if (!shiningEligible(currentVideoFormat) && shiningView != null) detachShining()
+    if (shiningReusePending && currentVideoFormat != null) {
+      shiningReusePending = false
+      val next = currentVideoFormat!!
+      val nextFps = next.frameRate.takeIf { it > 1f && it.isFinite() } ?: contentFrameRate
+      if (shiningEligible(next) && next.width == shiningWidth && next.height == shiningHeight &&
+        nextFps > 1f && kotlin.math.abs(nextFps - shiningSurfaceFps) < 0.15f &&
+        shiningHdr == shiningSurfaceHdr && shiningView?.decoderSurface?.isValid == true &&
+        activity.window.decorView.display?.mode?.modeId == shiningModeId) {
+        emitLog("info", "shining", "Compatible episode: retained GPU surface")
+      } else {
+        detachShining()
+        shiningStableSince = 0L
+      }
+    }
+    if (!shiningReusePending && !shiningEligible(currentVideoFormat) && shiningView != null) detachShining()
     if (audioGroup != null) {
       val af = audioGroup.mediaTrackGroup.getFormat(0)
       emitLog("info", "tracks", "Audio: ${formatAudioSummary(af)}")
@@ -2832,7 +2901,7 @@ class ExoPlayerCore(private val activity: Activity) :
     val player = exoPlayer ?: return null
     val audioDelayActive = (renderersFactory?.audioDelayUs?.get() ?: 0L) != 0L
     return tunnelingUserEnabled &&
-      !shiningEligible(currentVideoFormat) &&
+      !shiningReusePending && !shiningEligible(currentVideoFormat) &&
       !DeviceQuirks.hasUnreliableTunneledPlayback(contentFrameRate) &&
       (player.playbackParameters.speed == 1f) &&
       !tunnelingDisabledForCodec &&
@@ -3554,11 +3623,26 @@ class ExoPlayerCore(private val activity: Activity) :
     resumeStallRecoveryCount = 0
     loggedResumeStallCap = false
 
-    detachShining()
+    // Retain the active output surface across compatible episode opens.
+    // Keep the normal B54 media-source creation and prepare path below.
+    val reuse = !isLive && shiningProfile != 0 && !shiningFailed && shiningStatus == "Shining active" &&
+      shiningHdr == shiningSurfaceHdr && shiningView?.decoderSurface?.isValid == true &&
+      contentFrameRate > 1f && kotlin.math.abs(contentFrameRate - shiningSurfaceFps) < 0.15f &&
+      activity.window.decorView.display?.mode?.modeId == shiningModeId
+    if (reuse) {
+      shiningReusePending = true
+      ShiningPresentation.enhanced = shiningProfile != 1
+      ShiningPresentation.bbc = shiningProfile == 3
+      ShiningPresentation.specular = shiningProfile == 4
+      ShiningPresentation.requestedEpoch++
+      shiningView?.resetForNewMedia()
+    } else {
+      detachShining()
+      shiningStableSince = 0L
+      shiningModeId = -1
+      shiningStatus = "Native"
+    }
     shiningFailed = false
-    shiningStableSince = 0L
-    shiningModeId = -1
-    shiningStatus = "Native"
 
     // Reset FPS detection for new content
     detectedFrameRate = -1f

@@ -77,13 +77,14 @@ void main() {
     return (recovery: recovery, reloads: reloads, setFault: (value) => fault = value);
   }
 
-  test('a short EOF on a sized direct-play file with no transport fault is the real end', () async {
+  test('a short EOF on a sized direct-play file cannot skip the epilogue', () async {
     final player = shortEofPlayer();
     addTearDown(player.dispose);
     final (:recovery, :reloads, setFault: _) = build(player);
 
-    expect(await recovery.interceptEof(player), isFalse);
-    expect(reloads, isEmpty);
+    expect(await recovery.interceptEof(player), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(reloads, [const Duration(milliseconds: positionMs)]);
     expect(recovery.parked, isFalse);
   });
 

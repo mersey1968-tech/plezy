@@ -235,21 +235,6 @@ void main() {
     });
   });
 
-  test('findNewExternalSubtitleTrack ignores embedded and existing source rows', () {
-    final embedded = MediaSubtitleTrack(id: 1, selected: false, forced: false);
-    final existing = MediaSubtitleTrack(id: 2, external: true, selected: false, forced: false);
-    final downloaded = MediaSubtitleTrack(id: 3, external: true, selected: false, forced: false);
-
-    expect(findNewExternalSubtitleTrack([embedded, existing, downloaded], {1, 2}), downloaded);
-  });
-
-  test('subtitle download treats an already-selected source as applied', () {
-    expect(
-      subtitleDownloadApplyOutcomeFor(PlaybackSourceChangeOutcome.unchanged),
-      SubtitleDownloadApplyOutcome.applied,
-    );
-  });
-
   group('shouldShowSkipMarkerButton', () {
     test('does not show before the first frame is rendered', () {
       expect(
@@ -1067,11 +1052,10 @@ void main() {
       await _pumpSkipMarkerButton(
         tester,
         focusNode: focusNode,
-        isAutoSkipActive: true,
         onActivate: () => activateCount++,
       );
 
-      expect(find.text('${t.videoControls.skipIntro} (3)'), findsOneWidget);
+      expect(find.text(t.videoControls.skipIntro), findsOneWidget);
 
       await tester.tap(find.byType(InkWell));
       await tester.pump();
@@ -1087,7 +1071,6 @@ void main() {
       await _pumpSkipMarkerButton(
         tester,
         focusNode: focusNode,
-        isAutoSkipActive: true,
         onActivate: () => activateCount++,
       );
 
@@ -1108,7 +1091,6 @@ void main() {
       await _pumpSkipMarkerButton(
         tester,
         focusNode: focusNode,
-        isAutoSkipActive: true,
         onActivate: () => activateCount++,
         onFocusDown: () => focusDownCount++,
       );
@@ -1122,33 +1104,13 @@ void main() {
       expect(focusDownCount, 1);
     });
 
-    testWidgets('tap activates when auto-skip is inactive', (tester) async {
-      final focusNode = FocusNode();
-      addTearDown(focusNode.dispose);
-      var activateCount = 0;
-
-      await _pumpSkipMarkerButton(
-        tester,
-        focusNode: focusNode,
-        isAutoSkipActive: false,
-        onActivate: () => activateCount++,
-      );
-
-      expect(find.text(t.videoControls.skipIntro), findsOneWidget);
-
-      await tester.tap(find.byType(InkWell));
-      await tester.pump();
-
-      expect(activateCount, 1);
-    });
-
     testWidgets('uses the localized marker label', (tester) async {
       await tester.runAsync(() => LocaleSettings.setLocale(AppLocale.pt));
       addTearDown(() => LocaleSettings.setLocaleSync(AppLocale.en));
       final focusNode = FocusNode();
       addTearDown(focusNode.dispose);
 
-      await _pumpSkipMarkerButton(tester, focusNode: focusNode, isAutoSkipActive: false, onActivate: () {});
+      await _pumpSkipMarkerButton(tester, focusNode: focusNode, onActivate: () {});
 
       expect(t.videoControls.skipIntro, 'Pular abertura');
       expect(find.text('Pular abertura'), findsOneWidget);
@@ -2391,7 +2353,6 @@ KeyDownEvent _navigationKeyDown(LogicalKeyboardKey key, ui.KeyEventDeviceType de
 Future<void> _pumpSkipMarkerButton(
   WidgetTester tester, {
   required FocusNode focusNode,
-  required bool isAutoSkipActive,
   required VoidCallback onActivate,
   VoidCallback? onFocusDown,
 }) {
@@ -2404,10 +2365,6 @@ Future<void> _pumpSkipMarkerButton(
             marker: MediaMarker(id: 1, type: 'intro', startTimeOffset: 10000, endTimeOffset: 45000),
             playerDuration: const Duration(minutes: 20),
             hasNextEpisode: false,
-            isAutoSkipActive: isAutoSkipActive,
-            shouldShowAutoSkip: true,
-            autoSkipDelay: 5,
-            autoSkipProgress: 0.4,
             focusNode: focusNode,
             onActivate: onActivate,
             onFocusDown: onFocusDown ?? () {},

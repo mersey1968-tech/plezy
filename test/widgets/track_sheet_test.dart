@@ -24,7 +24,7 @@ void main() {
   });
 
   group('TrackSheet subtitle controls', () {
-    testWidgets('shows subtitle search when Plex search is available without subtitle tracks', (tester) async {
+    testWidgets('never offers online subtitle search', (tester) async {
       final player = _FakeTrackSheetPlayer(
         tracks: const Tracks(
           audio: [
@@ -42,36 +42,7 @@ void main() {
         tester,
         player: player,
         trackControlsState: const TrackControlsState(
-          ratingKey: '123',
-          serverId: 'plex-server',
-          subtitleSearchSupported: true,
-        ),
-      );
-
-      expect(find.text('Search Subtitles'), findsOneWidget);
-    });
-
-    testWidgets('hides subtitle search when external subtitle search is unsupported', (tester) async {
-      final player = _FakeTrackSheetPlayer(
-        tracks: const Tracks(
-          audio: [
-            AudioTrack(id: 'a1'),
-            AudioTrack(id: 'a2'),
-          ],
-        ),
-        track: const TrackSelection(
-          audio: AudioTrack(id: 'a1'),
-          subtitle: SubtitleTrack.off,
-        ),
-      );
-
-      await _pumpTrackSheet(
-        tester,
-        player: player,
-        trackControlsState: const TrackControlsState(
-          ratingKey: '123',
           serverId: 'jellyfin-server',
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -95,7 +66,6 @@ void main() {
           onSwitchSubtitle: (choice) async {
             switchedChoice = choice;
           },
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -119,7 +89,6 @@ void main() {
           ],
           selectedSubtitleChoice: null,
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -144,7 +113,6 @@ void main() {
           selectedSubtitleChoice: const PlaybackSourceSubtitleChoice.source(1),
           sourceSubtitleSidecars: const [],
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -175,7 +143,6 @@ void main() {
             ),
           ],
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -220,7 +187,6 @@ void main() {
           onSwitchSubtitle: (choice) async {
             switchedSourceChoice = choice;
           },
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -268,7 +234,6 @@ void main() {
             ),
           ],
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -318,7 +283,6 @@ void main() {
             ),
           ],
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -380,7 +344,6 @@ void main() {
                 ),
               ],
               onSwitchSubtitle: (_) => selectionGate.future,
-              subtitleSearchSupported: false,
             ),
           ),
         ),
@@ -426,7 +389,6 @@ void main() {
           onSwitchSubtitle: (choice) async {
             switchedSourceChoice = choice;
           },
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -494,7 +456,6 @@ void main() {
             ),
           ],
           onSwitchSubtitle: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -528,7 +489,6 @@ void main() {
           ],
           selectedAudioStreamId: null,
           onSwitchAudioStreamId: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -556,7 +516,6 @@ void main() {
           ],
           selectedAudioStreamId: null,
           onSwitchAudioStreamId: (_) async {},
-          subtitleSearchSupported: false,
         ),
       );
 
@@ -589,7 +548,7 @@ void main() {
       await _pumpTrackSheet(
         tester,
         player: player,
-        trackControlsState: const TrackControlsState(subtitleSearchSupported: false),
+        trackControlsState: const TrackControlsState(),
       );
 
       expect(find.text('English'), findsOneWidget);
@@ -634,7 +593,7 @@ void main() {
       await _pumpTrackSheet(
         tester,
         player: player,
-        trackControlsState: const TrackControlsState(subtitleSearchSupported: false),
+        trackControlsState: const TrackControlsState(),
       );
 
       expect(find.text('Surround 5.1 · DTS-HD MA · 5.1'), findsOneWidget);
@@ -673,7 +632,7 @@ void main() {
 
       // A live stream exposing none keeps the native list so in-band CEA
       // captions stay client-rendered (issue #1590).
-      const withoutTracks = TrackControlsState(isLive: true, subtitleSearchSupported: false);
+      const withoutTracks = TrackControlsState(isLive: true);
       expect(withoutTracks.canUseSourceSubtitles, isFalse);
       expect(withoutTracks.hasSubtitleControls(const Tracks()), isFalse);
     });
@@ -702,7 +661,7 @@ void main() {
     });
 
     test('ignores player subtitle placeholders', () {
-      const state = TrackControlsState(subtitleSearchSupported: false);
+      const state = TrackControlsState();
 
       expect(state.hasSubtitleControls(const Tracks(subtitle: [SubtitleTrack.auto, SubtitleTrack.off])), isFalse);
       expect(state.hasSubtitleControls(const Tracks(subtitle: [SubtitleTrack(id: 's1')])), isTrue);

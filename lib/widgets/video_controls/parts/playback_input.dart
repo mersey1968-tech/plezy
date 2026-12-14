@@ -66,7 +66,9 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
     if (widget.player.state.duration.inMilliseconds <= 0) return;
 
-    _registerSkipFeedback(isForward: forward, travelled: _hiddenSeek.seekBy(delta));
+    final travelled = _hiddenSeek.seekBy(delta);
+    _seekPreviewPosition.value = _hiddenSeek.pendingPosition ?? widget.player.state.position;
+    _registerSkipFeedback(isForward: forward, travelled: travelled);
   }
 
   /// Badge granularity: nearest whole second of a running total.
@@ -808,6 +810,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
     final origin = clampSeekPosition(widget.player, widget.player.state.position);
     final target = clampSeekPosition(widget.player, origin + delta);
     final travelled = target - origin;
+    _seekPreviewPosition.value = target;
     _registerSkipFeedback(isForward: isForward, travelled: travelled);
     if (travelled == Duration.zero) return;
     unawaited(_seekToPosition(target));
@@ -819,7 +822,7 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
   /// production timeout — the same reason the chrome hide delay is extended.
   Duration get _skipFeedbackDuration => const bool.fromEnvironment('PLEZY_MAESTRO_E2E')
       ? const Duration(seconds: 30)
-      : const Duration(milliseconds: 1200);
+      : Duration(milliseconds: widget.isLive ? 1200 : 1000);
 
   /// Show animated visual feedback for skip gesture
   void _showSkipFeedback({required bool isForward}) {
@@ -847,6 +850,10 @@ extension _PlexVideoControlsPlaybackInputMethods on _PlexVideoControlsState {
 
     _feedbackTimer = Timer(_skipFeedbackDuration, () {
       if (mounted) {
+        if (!widget.isLive) {
+          _dismissSkipFeedback();
+          return;
+        }
         _setControlsState(() {
           _doubleTapFeedbackOpacity = 0.0;
         });

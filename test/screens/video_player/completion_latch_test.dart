@@ -135,8 +135,12 @@ void main() {
       expect(classify(2520000, playerDurationMs: 2520000, metadataDurationMs: 2520000), EofSignalClass.genuine);
     });
 
-    test('genuine when the stream ends slightly short of metadata duration', () {
-      expect(classify(2517000, playerDurationMs: 2517000, metadataDurationMs: 2520000), EofSignalClass.genuine);
+    test('EOF three seconds before metadata duration is not completion', () {
+      expect(classify(2517000, playerDurationMs: 2517000, metadataDurationMs: 2520000), EofSignalClass.spurious);
+    });
+
+    test('EOF before a post-credits epilogue is not completion', () {
+      expect(classify(2460000, playerDurationMs: 2460000, metadataDurationMs: 2520000), EofSignalClass.spurious);
     });
 
     test('player duration wins when metadata understates the file', () {
@@ -147,7 +151,7 @@ void main() {
 
     test('classifies from metadata alone when player duration is unknown', () {
       expect(classify(600000, metadataDurationMs: 2520000), EofSignalClass.spurious);
-      expect(classify(2515000, metadataDurationMs: 2520000), EofSignalClass.genuine);
+      expect(classify(2515000, metadataDurationMs: 2520000), EofSignalClass.spurious);
     });
 
     test('unknown when no duration is available', () {

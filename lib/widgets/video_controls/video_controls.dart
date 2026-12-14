@@ -34,11 +34,9 @@ import '../../focus/focus_navigation_intent.dart';
 import '../../focus/transport_keys.dart';
 
 import '../../database/app_database.dart';
-import '../../media/media_backend.dart';
 import '../../media/media_item.dart';
 import '../../media/stepped_seek.dart';
 import '../../models/livetv_capture_buffer.dart';
-import '../../providers/multi_server_provider.dart';
 import '../../media/media_source_info.dart';
 import '../../models/transcode_quality_preset.dart';
 import '../../media/media_version.dart';
@@ -144,26 +142,6 @@ List<MediaSubtitleTrack> selectableSourceSubtitleTracks(
         return CodecUtils.isTranscodableSubtitleCodec(track.codec);
       })
       .toList(growable: false);
-}
-
-@visibleForTesting
-MediaSubtitleTrack? findNewExternalSubtitleTrack(List<MediaSubtitleTrack> tracks, Set<int> existingSourceIds) {
-  for (final track in tracks) {
-    if (track.isExternal && !existingSourceIds.contains(track.id)) return track;
-  }
-  return null;
-}
-
-@visibleForTesting
-SubtitleDownloadApplyOutcome subtitleDownloadApplyOutcomeFor(PlaybackSourceChangeOutcome outcome) {
-  return switch (outcome) {
-    PlaybackSourceChangeOutcome.applied ||
-    PlaybackSourceChangeOutcome.unchanged => SubtitleDownloadApplyOutcome.applied,
-    PlaybackSourceChangeOutcome.busy => SubtitleDownloadApplyOutcome.busy,
-    PlaybackSourceChangeOutcome.superseded => SubtitleDownloadApplyOutcome.superseded,
-    PlaybackSourceChangeOutcome.unavailable => SubtitleDownloadApplyOutcome.unavailable,
-    PlaybackSourceChangeOutcome.failed => SubtitleDownloadApplyOutcome.failed,
-  };
 }
 
 @visibleForTesting
@@ -824,6 +802,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   // cannot drift the label off the distance travelled (#2425).
   Duration _accumulatedSkip = Duration.zero;
   final ValueNotifier<int> _accumulatedSkipSeconds = ValueNotifier<int>(0);
+  final ValueNotifier<Duration> _seekPreviewPosition = ValueNotifier<Duration>(Duration.zero);
   // Desktop double-click detection (more reliable than Flutter's onDoubleTap).
   // The mobile skip zones do not use this; they pair off _singleTapTimer.
   DateTime? _lastSkipTapTime;
@@ -885,8 +864,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _settings.read(marker.isCredits ? SettingsService.skipCreditsMode : SettingsService.skipIntroMode);
   int get _autoSkipDelay => _settings.read(SettingsService.autoSkipDelay);
   Timer? _autoSkipTimer;
-  final ValueNotifier<double> _autoSkipProgress = ValueNotifier<double>(0.0);
-  final ValueNotifier<bool> _autoSkipActive = ValueNotifier<bool>(false);
   // Skip button dismiss state
   bool _skipButtonDismissed = false;
   Timer? _skipButtonDismissTimer;
@@ -1115,13 +1092,12 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _feedbackTimer?.cancel();
     _feedbackHideTimer?.cancel();
     _accumulatedSkipSeconds.dispose();
+    _seekPreviewPosition.dispose();
     _edgeAdjustmentIndicatorHideTimer?.cancel();
     _edgeAdjustmentIndicatorClearTimer?.cancel();
     _edgeAdjustmentLifecycleListener?.dispose();
     _edgeAdjustmentLifecycleListener = null;
     _autoSkipTimer?.cancel();
-    _autoSkipProgress.dispose();
-    _autoSkipActive.dispose();
     _skipButtonDismissTimer?.cancel();
     _singleTapTimer?.cancel();
     _seekThrottle.cancel();
@@ -1411,7 +1387,66 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                   ),
                   // Transient skip badge: mobile double-tap and keyboard/remote
                   // seeking both use it so neither has to raise the full chrome.
-                  if (_showDoubleTapFeedback)
+                  if (_showDoubleTapFeedback && !widget.isLive && _doubleTapFeedbackOpacity > 0)
+                    Positioned(
+                      left: 48,
+                      right: 48,
+                      bottom: 28,
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: ValueListenableBuilder<Duration>(
+                            valueListenable: _seekPreviewPosition,
+                            builder: (context, position, _) {
+                              final duration = widget.player.state.duration;
+                              final fraction = duration.inMilliseconds > 0
+                                  ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble()
+                                  : 0.0;
+                              const timeStyle = TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600);
+                              return DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: const Color(0x55000000),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(formatDurationTimestamp(position), style: timeStyle),
+                                          Text(formatDurationTimestamp(duration), style: timeStyle),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(3),
+                                        child: SizedBox(
+                                          height: 4,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              const ColoredBox(color: Color(0x66FFFFFF)),
+                                              FractionallySizedBox(
+                                                alignment: Alignment.centerLeft,
+                                                widthFactor: fraction,
+                                                child: const ColoredBox(color: Colors.white),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_showDoubleTapFeedback && widget.isLive)
                     Positioned.fill(
                       child: IgnorePointer(
                         child: AnimatedOpacity(

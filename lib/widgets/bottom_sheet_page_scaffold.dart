@@ -16,8 +16,7 @@ import 'bottom_sheet_header.dart';
 /// A child may deliberately fill instead when a content-driven height would
 /// move a control the user is operating — sheets are bottom-anchored, so a
 /// shrinking body drags the top edge and anything above the scroll area with
-/// it. `SubtitleSearchSheet` and its language picker opt out for that
-/// reason; document any other.
+/// it. Document any page that opts out for this reason.
 class BottomSheetPageScaffold extends StatelessWidget {
   final String title;
   final Widget child;

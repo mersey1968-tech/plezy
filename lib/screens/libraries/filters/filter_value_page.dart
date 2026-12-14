@@ -157,7 +157,7 @@ class _FilterValuePageState extends State<FilterValuePage> {
 
     // Deliberately filling: the list refilters as the user types, and a
     // content-sized sheet would drag the search field up and down under the
-    // caret on every keystroke (same reason as SubtitleSearchSheet).
+    // caret on every keystroke.
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

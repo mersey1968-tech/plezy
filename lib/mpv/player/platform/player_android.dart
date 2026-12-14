@@ -34,6 +34,11 @@ class PlayerAndroid extends PlayerBase {
 
   bool get usingMpvFallback => _usingMpvFallback;
 
+  Future<bool> setShiningProfileLive(int profile) async {
+    if (disposed || !initialized || usingMpvFallback) return false;
+    return await invoke<bool>('setShiningProfileLive', {'profile': profile}) ?? false;
+  }
+
   /// Subtitles are hidden through the player's visibility toggle. Sticky
   /// across media opens, like mpv's global `sub-visibility`, so an episode
   /// change cannot put them back on screen.

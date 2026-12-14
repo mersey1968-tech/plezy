@@ -212,7 +212,7 @@ class _GuideSearchSheetState extends State<GuideSearchSheet> with ControllerDisp
   @override
   Widget build(BuildContext context) {
     // Deliberately fills the sheet's height cap instead of hugging content
-    // (same reason as SubtitleSearchSheet): the sheet is bottom-anchored and
+    // because the sheet is bottom-anchored and
     // the field refilters on every keystroke, so a content-driven height
     // would slide the field the user is typing in on every result change.
     return Column(

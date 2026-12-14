@@ -60,6 +60,35 @@ p = out / "ReferenceScalerView.kt"
 s = p.read_text()
 assert s.count("class ReferenceScalerView(") == 1
 p.write_text(s.replace("class ReferenceScalerView(", "@androidx.annotation.Keep\nclass ReferenceScalerView(", 1))
+# Preserve the EGL context across compatible episodes, but clear temporal history.
+s = p.read_text()
+anchor = "    fun resetDisplayTiming() {"
+assert s.count(anchor) == 1
+s = s.replace(anchor, """    fun resetForNewMedia() {
+        resetDisplayTiming()
+        queueEvent {
+            temporal720?.invalidate()
+            temporal1080?.invalidate()
+        }
+    }
+
+""" + anchor, 1)
+p.write_text(s)
+
+s = p.read_text()
+# Keep HDR initialization diagnostics in logcat rather than on screen.
+old = "post { android.widget.Toast.makeText(context,msg,android.widget.Toast.LENGTH_LONG).show() }"
+assert s.count(old) == 1
+s = s.replace(old, 'android.util.Log.i("ShiningHDR", msg)', 1)
+# All inherited renderer diagnostic toasts are log-only in Reflite.
+# Match the generated Kotlin calls, leaving activation and fallback logic intact.
+toast = re.compile(r'post\s*\{\s*android\.widget\.Toast\.makeText\(context,\s*(.*?),\s*android\.widget\.Toast\.LENGTH_(?:SHORT|LONG)\)\.show\(\)\s*\}')
+assert 'Temporal 720p active' in s
+s, count = toast.subn(lambda m: 'android.util.Log.i("Shining", ' + m.group(1) + ')', s)
+assert count >= 1 and 'Toast.makeText' not in s, count
+print("Renderer diagnostic toasts redirected:", count, flush=True)
+p.write_text(s)
+
 for name in ("reflite", "bbc-luts"):
     shutil.copytree(proj / "assets" / name, dst / "assets" / name, dirs_exist_ok=True)
 jni = dst / "jniLibs/arm64-v8a"

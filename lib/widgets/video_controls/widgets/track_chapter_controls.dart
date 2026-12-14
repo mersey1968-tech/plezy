@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 
 import '../../../focus/dpad_navigator.dart';
 import '../../../mpv/mpv.dart';
+import '../../../mpv/player/platform/player_android.dart';
+import '../sheets/shining_picture_sheet.dart';
 import '../../../media/media_source_info.dart';
 import '../../../services/sleep_timer_service.dart';
 import '../../../utils/platform_detector.dart';
@@ -113,7 +115,7 @@ class TrackChapterControls extends StatelessWidget {
     bool? checked,
     bool isActive = false,
   }) {
-    return VideoControlButton(
+    final button = VideoControlButton(
       icon: icon,
       tooltip: tooltip,
       semanticLabel: semanticLabel,
@@ -126,6 +128,14 @@ class TrackChapterControls extends StatelessWidget {
           : null,
       onFocusChange: onFocusChange,
       onPressed: onPressed,
+    );
+    if (!PlatformDetector.isTV()) return button;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        Text(semanticLabel, style: const TextStyle(color: Colors.white, fontSize: 12)),
+      ],
     );
   }
 
@@ -283,8 +293,25 @@ class TrackChapterControls extends StatelessWidget {
           buttonIndex++;
         }
 
-        // BoxFit mode button
-        if (state.onCycleBoxFitMode != null) {
+        // Android TV: Picture/HDR replaces the aspect-ratio shortcut.
+        final androidPlayer = player;
+        if (PlatformDetector.isTV() && androidPlayer is PlayerAndroid && !androidPlayer.usingMpvFallback) {
+          final currentIndex = buttonIndex;
+          buttons.add(_buildTrackButton(
+            buttonIndex: currentIndex,
+            icon: Symbols.hdr_strong_rounded,
+            tooltip: 'Picture',
+            semanticLabel: 'Picture',
+            buttons: buttons,
+            onPressed: () {
+              state.onCancelAutoHide?.call();
+              OverlaySheetController.of(context)
+                  .show(builder: (_) => ShiningPictureSheet(player: androidPlayer))
+                  .whenComplete(() => state.onStartAutoHide?.call());
+            },
+          ));
+          buttonIndex++;
+        } else if (state.onCycleBoxFitMode != null) {
           final currentIndex = buttonIndex;
           buttons.add(
             _buildTrackButton(

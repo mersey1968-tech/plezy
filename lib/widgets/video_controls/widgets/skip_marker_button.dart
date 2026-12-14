@@ -11,10 +11,6 @@ class SkipMarkerButton extends StatelessWidget {
   final MediaMarker marker;
   final Duration playerDuration;
   final bool hasNextEpisode;
-  final bool isAutoSkipActive;
-  final bool shouldShowAutoSkip;
-  final int autoSkipDelay;
-  final double autoSkipProgress;
   final FocusNode focusNode;
   final VoidCallback onActivate;
   final VoidCallback onFocusDown;
@@ -24,10 +20,6 @@ class SkipMarkerButton extends StatelessWidget {
     required this.marker,
     required this.playerDuration,
     required this.hasNextEpisode,
-    required this.isAutoSkipActive,
-    required this.shouldShowAutoSkip,
-    required this.autoSkipDelay,
-    required this.autoSkipProgress,
     required this.focusNode,
     required this.onActivate,
     required this.onFocusDown,
@@ -48,14 +40,7 @@ class SkipMarkerButton extends StatelessWidget {
       baseButtonText = t.videoControls.skipIntro;
     }
 
-    final remainingSeconds = isAutoSkipActive && shouldShowAutoSkip
-        ? (autoSkipDelay - (autoSkipProgress * autoSkipDelay)).ceil().clamp(0, autoSkipDelay)
-        : 0;
-
-    final showAutoSkipCountdown = isAutoSkipActive && shouldShowAutoSkip;
-    final buttonText = showAutoSkipCountdown && remainingSeconds > 0
-        ? '$baseButtonText ($remainingSeconds)'
-        : baseButtonText;
+    final buttonText = baseButtonText;
     final buttonIcon = Symbols.chevron_right_rounded;
 
     return FocusableWrapper(
@@ -79,9 +64,9 @@ class SkipMarkerButton extends StatelessWidget {
           onTap: _activate,
           borderRadius: BorderRadius.circular(6),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: const Color(0xE6262626),
+              color: const Color(0x80202529),
               borderRadius: BorderRadius.circular(6),
             ),
             child: Row(
@@ -89,10 +74,10 @@ class SkipMarkerButton extends StatelessWidget {
               children: [
                 Text(
                   buttonText,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
                 ),
-                const SizedBox(width: 14),
-                AppIcon(buttonIcon, color: Colors.white, size: 19),
+                const SizedBox(width: 6),
+                AppIcon(buttonIcon, color: Colors.white, size: 14),
               ],
             ),
           ),
