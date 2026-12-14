@@ -222,7 +222,12 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
     unawaited(_skipMarker(skipAutoPlayCountdown: skipAutoPlayCountdown));
   }
 
-  bool _shouldAutoSkipForMarker(MediaMarker marker) => _skipModeFor(marker) == SkipMarkerMode.auto;
+  // Plex credits markers can include post-credit dialogue or start before
+  // the final scene. Never advance or seek automatically on a credits marker.
+  // The manual skip/next control stays available and native EOF still drives
+  // normal autoplay. Intro auto-skip keeps the user's existing preference.
+  bool _shouldAutoSkipForMarker(MediaMarker marker) =>
+      !marker.isCredits && _skipModeFor(marker) == SkipMarkerMode.auto;
 
   bool _shouldShowAutoSkip() {
     if (_currentMarker == null) return false;
