@@ -40,8 +40,6 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
         _currentMarker != null ||
         _skipButtonDismissed ||
         _autoSkipTimer != null ||
-        _autoSkipActive.value ||
-        _autoSkipProgress.value != 0.0 ||
         _skipButtonDismissTimer != null;
     if (!hasMarkerState) return;
 
@@ -95,7 +93,7 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
     if (PlatformDetector.isTV() && InputModeTracker.isKeyboardMode(context, listen: false)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        // An open sheet (tracks, settings, subtitle search) or a route above
+        // An open sheet (tracks or settings) or a route above
         // the player owns the remote; the button stays reachable, but a marker
         // appearing must not pull focus out from under them.
         if (OverlaySheetController.maybeOf(context)?.isOpen ?? false) return;
@@ -147,39 +145,18 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
 
     if (!_shouldAutoSkipForMarker(marker) || _autoSkipDelay <= 0) return;
 
-    _autoSkipProgress.value = 0.0;
-    const tickDuration = Duration(milliseconds: 200);
-    final totalTicks = (_autoSkipDelay * 1000) / tickDuration.inMilliseconds;
-
-    if (totalTicks <= 0) return;
-
-    _autoSkipTimer = Timer.periodic(tickDuration, (timer) {
-      if (!mounted || _currentMarker != marker) {
-        timer.cancel();
-        if (mounted) _autoSkipActive.value = false;
-        return;
-      }
-
-      _autoSkipProgress.value = (timer.tick / totalTicks).clamp(0.0, 1.0);
-
-      if (timer.tick >= totalTicks) {
-        timer.cancel();
-        _autoSkipActive.value = false;
-        _performAutoSkip(skipAutoPlayCountdown: true);
-      }
+    // No countdown is rendered by the compact skip button. One timer
+    // replaces the old five UI rebuilds per second.
+    _autoSkipTimer = Timer(Duration(seconds: _autoSkipDelay), () {
+      _autoSkipTimer = null;
+      if (!mounted || _currentMarker != marker) return;
+      _performAutoSkip(skipAutoPlayCountdown: true);
     });
-    _autoSkipActive.value = true;
   }
 
   void _cancelAutoSkipTimer() {
-    final hadTimer = _autoSkipTimer != null;
     _autoSkipTimer?.cancel();
     _autoSkipTimer = null;
-    if (!mounted) return;
-    _autoSkipActive.value = false;
-    if (hadTimer || _autoSkipProgress.value != 0.0) {
-      _autoSkipProgress.value = 0.0;
-    }
   }
 
   bool _cancelAutoSkipFromUserInteraction() {
@@ -229,11 +206,6 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   bool _shouldAutoSkipForMarker(MediaMarker marker) =>
       !marker.isCredits && _skipModeFor(marker) == SkipMarkerMode.auto;
 
-  bool _shouldShowAutoSkip() {
-    if (_currentMarker == null) return false;
-    return _shouldAutoSkipForMarker(_currentMarker!);
-  }
-
   bool get _isSkipMarkerButtonVisible => shouldShowSkipMarkerButton(
     hasFirstFrame: _hasRenderedFirstFrame,
     hasMarker: _currentMarker != null,
@@ -271,27 +243,13 @@ extension _PlexVideoControlsMarkerMethods on _PlexVideoControlsState {
   }
 
   Widget _buildSkipMarkerButton() {
-    return ValueListenableBuilder<double>(
-      valueListenable: _autoSkipProgress,
-      builder: (context, autoSkipProgress, _) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: _autoSkipActive,
-          builder: (context, isAutoSkipActive, _) {
-            return SkipMarkerButton(
-              marker: _currentMarker!,
-              playerDuration: widget.player.state.duration,
-              hasNextEpisode: widget.onNext != null,
-              isAutoSkipActive: isAutoSkipActive,
-              shouldShowAutoSkip: _shouldShowAutoSkip(),
-              autoSkipDelay: _autoSkipDelay,
-              autoSkipProgress: autoSkipProgress,
-              focusNode: _skipMarkerFocusNode,
-              onActivate: _activateSkipMarker,
-              onFocusDown: () => _desktopControlsKey.currentState?.requestPlayPauseFocus(),
-            );
-          },
-        );
-      },
+    return SkipMarkerButton(
+      marker: _currentMarker!,
+      playerDuration: widget.player.state.duration,
+      hasNextEpisode: widget.onNext != null,
+      focusNode: _skipMarkerFocusNode,
+      onActivate: _activateSkipMarker,
+      onFocusDown: () => _desktopControlsKey.currentState?.requestPlayPauseFocus(),
     );
   }
 }

@@ -34,11 +34,9 @@ import '../../focus/focus_navigation_intent.dart';
 import '../../focus/transport_keys.dart';
 
 import '../../database/app_database.dart';
-import '../../media/media_backend.dart';
 import '../../media/media_item.dart';
 import '../../media/stepped_seek.dart';
 import '../../models/livetv_capture_buffer.dart';
-import '../../providers/multi_server_provider.dart';
 import '../../media/media_source_info.dart';
 import '../../models/transcode_quality_preset.dart';
 import '../../media/media_version.dart';
@@ -866,8 +864,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       _settings.read(marker.isCredits ? SettingsService.skipCreditsMode : SettingsService.skipIntroMode);
   int get _autoSkipDelay => _settings.read(SettingsService.autoSkipDelay);
   Timer? _autoSkipTimer;
-  final ValueNotifier<double> _autoSkipProgress = ValueNotifier<double>(0.0);
-  final ValueNotifier<bool> _autoSkipActive = ValueNotifier<bool>(false);
   // Skip button dismiss state
   bool _skipButtonDismissed = false;
   Timer? _skipButtonDismissTimer;
@@ -1102,8 +1098,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     _edgeAdjustmentLifecycleListener?.dispose();
     _edgeAdjustmentLifecycleListener = null;
     _autoSkipTimer?.cancel();
-    _autoSkipProgress.dispose();
-    _autoSkipActive.dispose();
     _skipButtonDismissTimer?.cancel();
     _singleTapTimer?.cancel();
     _seekThrottle.cancel();

@@ -11,10 +11,6 @@ class SkipMarkerButton extends StatelessWidget {
   final MediaMarker marker;
   final Duration playerDuration;
   final bool hasNextEpisode;
-  final bool isAutoSkipActive;
-  final bool shouldShowAutoSkip;
-  final int autoSkipDelay;
-  final double autoSkipProgress;
   final FocusNode focusNode;
   final VoidCallback onActivate;
   final VoidCallback onFocusDown;
@@ -24,10 +20,6 @@ class SkipMarkerButton extends StatelessWidget {
     required this.marker,
     required this.playerDuration,
     required this.hasNextEpisode,
-    required this.isAutoSkipActive,
-    required this.shouldShowAutoSkip,
-    required this.autoSkipDelay,
-    required this.autoSkipProgress,
     required this.focusNode,
     required this.onActivate,
     required this.onFocusDown,
