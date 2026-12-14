@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate]
   workflow_dispatch:
 permissions:
   contents: read
