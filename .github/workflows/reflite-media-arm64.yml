@@ -1,7 +1,7 @@
 name: B54 chrome test (16 KB aligned)
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-chrome-test]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-chrome-test, reflite-cleanup]
   workflow_dispatch:
 permissions:
   contents: read
@@ -100,6 +100,8 @@ jobs:
         run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Test Fanart artwork selection
         run: flutter test test/services/cinema_fanart_test.dart
+      - name: Playback completion and subtitle regression tests
+        run: flutter test test/screens/video_player/completion_latch_test.dart test/screens/video_player/end_of_stream_completion_test.dart test/screens/video_player/spurious_eof_recovery_test.dart test/widgets/track_sheet_test.dart test/widgets/video_controls_test.dart
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
       # Staging APK uses the runner key only. Re-sign locally with the private
