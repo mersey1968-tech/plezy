@@ -1,7 +1,7 @@
-name: B54 16 KB alignment build
+name: B54 chrome test (16 KB aligned)
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-chrome-test]
   workflow_dispatch:
 permissions:
   contents: read
@@ -115,18 +115,18 @@ jobs:
           # for staging only; the permanent private key never enters GitHub.
           "$TOOLS/zipalign" -P 16 -f -v 4 "$INPUT" "$RUNNER_TEMP/reflite-aligned.apk"
           keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/reflite-staging.p12" -storepass staging-only -keypass staging-only -alias staging -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Reflite CI staging"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/B54-Aligned.apk "$RUNNER_TEMP/reflite-aligned.apk"
-          "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Aligned.apk
-          "$TOOLS/apksigner" verify --verbose dist/B54-Aligned.apk
-          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Aligned.apk | tee /tmp/reflite-apk.txt
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/B54-Chrome-Test.apk "$RUNNER_TEMP/reflite-aligned.apk"
+          "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Chrome-Test.apk
+          "$TOOLS/apksigner" verify --verbose dist/B54-Chrome-Test.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Chrome-Test.apk | tee /tmp/reflite-apk.txt
           grep -F "package: name='com.rc0.cinema' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
-          unzip -Z1 dist/B54-Aligned.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
-          unzip -Z1 dist/B54-Aligned.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
-          unzip -Z1 dist/B54-Aligned.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          unzip -Z1 dist/B54-Chrome-Test.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/B54-Chrome-Test.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/B54-Chrome-Test.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
           python3 - <<'PY'
           import zipfile, struct
-          with zipfile.ZipFile("dist/B54-Aligned.apk") as z:
+          with zipfile.ZipFile("dist/B54-Chrome-Test.apk") as z:
               for name in ("libreflite_timing.so", "libshining_gpu.so"):
                   data = z.read("lib/arm64-v8a/" + name)
                   assert data[:6] == b"\x7fELF\x02\x01", name
@@ -141,9 +141,9 @@ jobs:
                   assert loads, name
                   print("Packaged", name, "PT_LOAD alignments:", ", ".join(loads))
           PY
-          sha256sum dist/B54-Aligned.apk
+          sha256sum dist/B54-Chrome-Test.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: B54-Aligned-ARM64-staging
-          path: dist/B54-Aligned.apk
+          name: B54-Chrome-Test-ARM64-staging
+          path: dist/B54-Chrome-Test.apk
           if-no-files-found: error

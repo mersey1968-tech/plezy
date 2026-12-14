@@ -4,6 +4,9 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../../media/media_source_info.dart';
 import '../../../mpv/mpv.dart';
 import '../../../services/playback_subtitle_resolver.dart';
+import '../../../services/player_sync_offsets.dart';
+import '../../../services/scoped_player_prefs.dart';
+import '../widgets/sync_offset_control.dart';
 import '../../../services/track_selection_service.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../utils/track_label_builder.dart';
@@ -379,7 +382,19 @@ class _SubtitleColumn extends StatelessWidget {
       headerLabel: showHeader ? t.videoControls.subtitlesLabel : null,
       itemCount: itemCount,
       initialIndex: selectedIndex,
-      footer: _buildSubtitleSearchFooter(context, trackControlsState),
+      footer: [
+        ..._buildSubtitleSearchFooter(context, trackControlsState),
+        if (trackControlsState.canControl &&
+            !trackControlsState.isLive &&
+            !trackControlsState.burnsSelectedSubtitle &&
+            selectedSub != null &&
+            selectedSub.id != SubtitleTrack.off.id)
+          FocusableListTile(
+            leading: const AppIcon(Symbols.sync_rounded),
+            title: Text(t.videoSettings.subtitleSync),
+            onTap: () => _openSubtitleTiming(context, player, trackControlsState),
+          ),
+      ],
       itemBuilder: (context, index, scope) {
         if (index == 0) {
           return TrackSelectionHelper.buildOffTile(
@@ -510,4 +525,31 @@ List<Widget> _buildSubtitleSearchFooter(BuildContext context, TrackControlsState
       },
     ),
   ];
+}
+
+void _openSubtitleTiming(BuildContext context, Player player, TrackControlsState state) {
+  final controller = OverlaySheetController.of(context);
+  final focus = FocusNode(debugLabel: 'SubtitleTiming');
+  controller
+      .show(
+        alignment: Alignment.topCenter,
+        constraints: const BoxConstraints(maxHeight: 80, maxWidth: 900),
+        initialFocusNode: focus,
+        builder: (_) => Material(
+          color: const Color(0xE03B4248),
+          child: SyncOffsetControl(
+            player: player,
+            propertyName: PlayerSyncOffsets.subtitleProperty,
+            initialOffset: PlayerSyncOffsets.of(player).subtitleMs,
+            sliderFocusNode: focus,
+            onOffsetChanged: (offset) =>
+                ScopedPlayerPrefs.write(ScopedPlayerPrefs.subtitleSyncOffset, state.metadata, offset),
+          ),
+        ),
+      )
+      .whenComplete(() {
+        focus.dispose();
+        state.onStartAutoHide?.call();
+      });
+  Future.microtask(() => state.onCancelAutoHide?.call());
 }

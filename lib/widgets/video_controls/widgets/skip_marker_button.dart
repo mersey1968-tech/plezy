@@ -61,7 +61,7 @@ class SkipMarkerButton extends StatelessWidget {
     return FocusableWrapper(
       focusNode: focusNode,
       onSelect: _activate,
-      borderRadius: 6,
+      borderRadius: 12,
       focusColor: Colors.white,
       disableScale: true,
       semanticLabel: buttonText,
@@ -77,19 +77,19 @@ class SkipMarkerButton extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: _activate,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: const Color(0xE6262626),
-              borderRadius: BorderRadius.circular(6),
+              color: const Color(0xCC3B4248),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   buttonText,
-                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(width: 14),
                 AppIcon(buttonIcon, color: Colors.white, size: 19),
