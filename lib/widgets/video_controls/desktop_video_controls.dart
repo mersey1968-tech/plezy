@@ -22,6 +22,7 @@ import '../../models/livetv_capture_buffer.dart';
 import 'models/track_controls_state.dart';
 import 'player_chrome_controller.dart';
 import 'widgets/content_strip.dart';
+import 'widgets/cinema_glass.dart';
 import 'widgets/content_strip_panel.dart';
 import 'widgets/live_timeline_bar.dart';
 import 'widgets/first_frame_guard.dart';
@@ -693,13 +694,15 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
 
   Widget _buildTopBarContent(BuildContext _, double leftPadding) {
     final topBar = Padding(
-      padding: .only(left: leftPadding, right: 16),
+      padding: PlatformDetector.isTV() ? const EdgeInsets.fromLTRB(24, 12, 24, 0) : .only(left: leftPadding, right: 16),
       child: Row(
         children: [
           Expanded(
             child: VideoControlsHeader(
               metadata: widget.metadata,
               style: Platform.isMacOS ? VideoHeaderStyle.singleLine : VideoHeaderStyle.multiLine,
+              cinema: PlatformDetector.isTV() && !_isLive,
+              showClock: !PlatformDetector.isTV(),
               onBack: widget.onBack,
               onCancelAutoHide: widget.onCancelAutoHide,
               onStartAutoHide: widget.onStartAutoHide,
@@ -725,6 +728,7 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
 
   Widget _buildBottomControlsContent(BuildContext _, {required bool hasFrame}) {
     final canInteract = _canControl && hasFrame;
+    if (PlatformDetector.isTV() && !_isLive) return _buildCinemaControls(canInteract);
     return FractionallySizedBox(
       widthFactor: PlatformDetector.isTV() ? 0.85 : 1.0,
       child: DecoratedBox(
@@ -963,6 +967,101 @@ class DesktopVideoControlsState extends State<DesktopVideoControls> {
         ],
       ),
       ),
+      ),
+    );
+  }
+
+  /// Compact floating transport; reuse the original seek/focus callbacks.
+  Widget _buildCinemaControls(bool canInteract) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(30, 0, 30, 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          VideoTimelineBar(
+            player: widget.player,
+            chapters: widget.chapters,
+            chaptersLoaded: widget.chaptersLoaded,
+            showChapterMarkersOnTimeline: widget.showChapterMarkersOnTimeline,
+            onSeek: widget.onSeek,
+            onSeekEnd: widget.onSeekEnd,
+            onScrubStart: widget.onScrubStart,
+            onScrubEnd: widget.onScrubEnd,
+            horizontalLayout: true,
+            focusNode: _timelineFocusNode,
+            onKeyEvent: _handleTimelineKeyEvent,
+            onFocusChange: _onFocusChange,
+            enabled: canInteract,
+            thumbnailDataBuilder: widget.thumbnailDataBuilder,
+            showKeyRepeatThumbnail: _showKeyRepeatThumbnail,
+            previewPosition: _timelineSeek.pendingPosition,
+          ),
+          const SizedBox(height: 10),
+          Focus(
+            onFocusChange: _onButtonRowFocusChange,
+            skipTraversal: true,
+            child: Center(
+              child: DecoratedBox(
+                decoration: cinemaGlass(radius: 30),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildFocusableButton(
+                        focusNode: _skipBackFocusNode, index: 2,
+                        icon: Symbols.fast_rewind_rounded, iconSize: 23,
+                        onPressed: canInteract ? widget.onSeekBackward : null,
+                        semanticLabel: t.videoControls.seekBackwardButton(seconds: widget.seekTimeSmall),
+                      ),
+                      const SizedBox(width: 8),
+                      PlayPauseStreamBuilder(
+                        player: widget.player,
+                        builder: (context, isPlaying) => _buildFocusableButton(
+                          focusNode: _playPauseFocusNode, index: 3,
+                          icon: isPlaying ? Symbols.pause_rounded : Symbols.play_arrow_rounded,
+                          iconSize: 27,
+                          onPressed: canInteract ? widget.onPlayPause : null,
+                          semanticLabel: isPlaying ? t.videoControls.pauseButton : t.videoControls.playButton,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _buildFocusableButton(
+                        focusNode: _skipForwardFocusNode, index: 4,
+                        icon: Symbols.fast_forward_rounded, iconSize: 23,
+                        onPressed: canInteract ? widget.onSeekForward : null,
+                        semanticLabel: t.videoControls.seekForwardButton(seconds: widget.seekTimeSmall),
+                      ),
+                      const SizedBox(width: 10),
+                      const SizedBox(height: 24, width: 1, child: ColoredBox(color: Color(0x55FFFFFF))),
+                      const SizedBox(width: 10),
+                      TrackChapterControls(
+                        player: widget.player,
+                        chapters: widget.chapters,
+                        chaptersLoaded: widget.chaptersLoaded,
+                        trackControlsState: _trackControlsState,
+                        onSeekRequested: widget.onSeekRequested,
+                        onSeekCompleted: widget.onSeekCompleted,
+                        focusNodes: _trackControlFocusNodes,
+                        onFocusChange: _onFocusChange,
+                        onNavigateLeft: navigateFromTrackToVolume,
+                        onNavigateUp: () {
+                          _timelineFocusNode.requestFocus();
+                          widget.onFocusActivity?.call();
+                        },
+                        onNavigateDown: () {
+                          if (_hasStripContent) _showContentStrip();
+                        },
+                        hideChaptersAndQueue: true,
+                        cinema: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

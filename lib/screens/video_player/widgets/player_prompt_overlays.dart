@@ -25,6 +25,7 @@ import '../../../widgets/app_icon.dart';
 import '../../../widgets/optimized_media_image.dart';
 import '../../../widgets/settings_builder.dart';
 import '../../../widgets/video_controls/player_chrome_controller.dart';
+import '../../../widgets/video_controls/widgets/cinema_glass.dart';
 
 class VideoPlayerMacPipPlaceholder extends StatelessWidget {
   const VideoPlayerMacPipPlaceholder({super.key});
@@ -334,11 +335,16 @@ class VideoPlayerPlayNextOverlay extends StatelessWidget {
       visible: visible,
       chromeController: chromeController,
       focusNodes: [cancelFocusNode, confirmFocusNode],
-      backdrop: backdrop,
       children: [
-        // Clear region that keeps the still visible above the scrimmed text.
-        if (backdrop != null) const SizedBox(height: 36),
-        _PlayNextEpisodeHeader(episode: episode),
+        Row(
+          children: [
+            if (backdrop != null) ...[
+              SizedBox(width: 76, height: 44, child: ClipRRect(borderRadius: BorderRadius.circular(6), child: backdrop)),
+              const SizedBox(width: 9),
+            ],
+            Expanded(child: _PlayNextEpisodeHeader(episode: episode)),
+          ],
+        ),
         const SizedBox(height: 6),
         _VideoPlayerPromptActions(
           cancelLabel: t.common.cancel,
@@ -438,7 +444,7 @@ class _PlayNextEpisodeHeader extends StatelessWidget {
               const SizedBox(height: 4),
               if (episode.parentIndex != null && episode.index != null)
                 Text(
-                  'S${episode.parentIndex} E${episode.index} · ${episode.title}',
+                  'S${episode.parentIndex.toString().padLeft(2, '0')}E${episode.index.toString().padLeft(2, '0')}',
                   style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: .w600),
                   maxLines: 1,
                   overflow: .ellipsis,
@@ -523,15 +529,12 @@ class _VideoPlayerPromptShell extends StatelessWidget {
   final PlayerChromeController chromeController;
   final List<FocusNode> focusNodes;
 
-  /// Full-bleed artwork painted behind [children] under a darkening scrim.
-  final Widget? backdrop;
   final List<Widget> children;
 
   const _VideoPlayerPromptShell({
     required this.visible,
     required this.chromeController,
     required this.focusNodes,
-    this.backdrop,
     required this.children,
   });
 
@@ -550,7 +553,6 @@ class _VideoPlayerPromptShell extends StatelessWidget {
             focusNodes: focusNodes,
             child: RepaintBoundary(
               child: _VideoPlayerPromptCard(
-                backdrop: backdrop,
                 child: Column(mainAxisSize: .min, crossAxisAlignment: .start, children: children),
               ),
             ),
@@ -645,8 +647,8 @@ class _VideoPlayerPromptPosition extends StatelessWidget {
         return AnimatedPositioned(
           duration: PlatformDetector.isTV() ? Duration.zero : const Duration(milliseconds: 200),
           curve: Curves.easeInOut,
-          right: 16,
-          bottom: controlsShown ? 100 : 16,
+          right: 24,
+          bottom: controlsShown ? 126 : 20,
           child: child!,
         );
       },
@@ -656,51 +658,17 @@ class _VideoPlayerPromptPosition extends StatelessWidget {
 }
 
 class _VideoPlayerPromptCard extends StatelessWidget {
-  /// See [_VideoPlayerPromptShell.backdrop].
-  final Widget? backdrop;
   final Widget child;
 
-  const _VideoPlayerPromptCard({this.backdrop, required this.child});
+  const _VideoPlayerPromptCard({required this.child});
 
   @override
-  Widget build(BuildContext context) {
-    final backdrop = this.backdrop;
-    final content = Padding(padding: const EdgeInsets.all(8), child: child);
-    final decoration = BoxDecoration(
-      color: const Color(0xDC3B4248),
-      borderRadius: const BorderRadius.all(Radius.circular(12)),
-    );
-    if (backdrop == null) {
-      return Container(width: 264, decoration: decoration, child: content);
-    }
-    return Container(
-      width: 264,
-      clipBehavior: Clip.antiAlias,
-      decoration: decoration,
-      child: Stack(
-        children: [
-          Positioned.fill(child: backdrop),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0.0, 0.35, 0.78],
-                  colors: [
-                    Colors.black.withValues(alpha: 0.05),
-                    Colors.black.withValues(alpha: 0.25),
-                    const Color(0xF0363D43),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          content,
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    width: 280,
+    decoration: cinemaGlass(radius: 12),
+    padding: const EdgeInsets.all(10),
+    child: child,
+  );
 }
 
 class _VideoPlayerPromptInteractionHold extends StatefulWidget {

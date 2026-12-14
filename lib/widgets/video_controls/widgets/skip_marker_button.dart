@@ -6,6 +6,7 @@ import '../../../focus/focusable_wrapper.dart';
 import '../../../i18n/strings.g.dart';
 import '../../../media/media_source_info.dart';
 import '../../app_icon.dart';
+import 'cinema_glass.dart';
 
 class SkipMarkerButton extends StatelessWidget {
   final MediaMarker marker;
@@ -41,12 +42,12 @@ class SkipMarkerButton extends StatelessWidget {
     }
 
     final buttonText = baseButtonText;
-    final buttonIcon = Symbols.chevron_right_rounded;
+    final buttonIcon = Symbols.fast_forward_rounded;
 
     return FocusableWrapper(
       focusNode: focusNode,
       onSelect: _activate,
-      borderRadius: 6,
+      borderRadius: 22,
       focusColor: Colors.white,
       disableScale: true,
       semanticLabel: buttonText,
@@ -62,22 +63,19 @@ class SkipMarkerButton extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: _activate,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(22),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: const Color(0x80202529),
-              borderRadius: BorderRadius.circular(6),
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: cinemaGlass(radius: 22),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                AppIcon(buttonIcon, color: Colors.white, size: 15),
+                const SizedBox(width: 7),
                 Text(
                   buttonText,
-                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w400),
                 ),
-                const SizedBox(width: 6),
-                AppIcon(buttonIcon, color: Colors.white, size: 14),
               ],
             ),
           ),

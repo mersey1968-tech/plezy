@@ -38,6 +38,7 @@ class VideoControlsHeader extends StatelessWidget {
   /// header is too narrow to fit the clock beside the title and trailing
   /// controls.
   final bool showClock;
+  final bool cinema;
 
   const VideoControlsHeader({
     super.key,
@@ -48,6 +49,7 @@ class VideoControlsHeader extends StatelessWidget {
     this.onCancelAutoHide,
     this.onStartAutoHide,
     this.showClock = true,
+    this.cinema = false,
   });
 
   @override
@@ -58,7 +60,7 @@ class VideoControlsHeader extends StatelessWidget {
         AppBarBackButton(style: BackButtonStyle.video, onPressed: onBack ?? () => Navigator.of(context).pop(true)),
         const SizedBox(width: 10),
         Expanded(
-          child: style == VideoHeaderStyle.singleLine
+          child: cinema ? _buildCinemaTitle(itemTitle) : style == VideoHeaderStyle.singleLine
               ? _buildSingleLineTitle(itemTitle)
               : _buildMultiLineTitle(itemTitle),
         ),
@@ -83,6 +85,25 @@ class VideoControlsHeader extends StatelessWidget {
             ),
           ),
         ?trailing,
+      ],
+    );
+  }
+
+  Widget _buildCinemaTitle(String itemTitle) {
+    final series = metadata.grandparentTitle ?? itemTitle;
+    final season = metadata.parentIndex;
+    final episode = metadata.index;
+    final title = season != null && episode != null
+        ? '$series — S${season.toString().padLeft(2, '0')}E${episode.toString().padLeft(2, '0')}'
+        : series;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('Reflite', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 0.8)),
+        const SizedBox(height: 6),
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w400, letterSpacing: 0.2)),
       ],
     );
   }

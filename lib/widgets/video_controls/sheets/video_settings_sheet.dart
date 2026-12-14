@@ -817,6 +817,8 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
     return ListView(
       shrinkWrap: true,
       children: [
+        if (PlatformDetector.isTV() && _state.onTogglePIPMode != null)
+          _SettingsMenuItem(icon: Symbols.picture_in_picture_alt_rounded, title: t.videoControls.pipButton, onTap: () => _state.onTogglePIPMode?.call()),
         // Playback Speed - hidden for live TV and when user cannot control playback
         if (_state.canControl && !_state.isLive)
           StreamBuilder<double>(

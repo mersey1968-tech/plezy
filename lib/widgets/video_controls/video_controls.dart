@@ -1190,7 +1190,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
     // stop its 500 ms native stats poll, which would otherwise keep running
     // behind a fully transparent widget.
     final isCinemaTv = PlatformDetector.isTV();
-    final performanceOverlayVisible = isCinemaTv ? _showControls : (!_autoHidePerformanceOverlay || _showControls);
+    final performanceOverlayVisible = !_autoHidePerformanceOverlay || _showControls;
 
     // Hide ALL controls when in PiP mode (except macOS where main window stays visible)
     return ValueListenableBuilder<bool>(
@@ -1521,15 +1521,16 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                   // Skip intro/credits button (auto-dismisses after 7s, then only shows with controls)
                   if (_isSkipMarkerButtonVisible)
                     AnimatedPositioned(
-                      duration: const Duration(milliseconds: 200),
+                      duration: isCinemaTv ? Duration.zero : const Duration(milliseconds: 200),
                       curve: Curves.easeInOut,
-                      right: 24,
+                      left: isCinemaTv ? 30 : null,
+                      right: isCinemaTv ? null : 24,
                       bottom: () {
                         if (!_showControls) return 16.0;
                         if (widget.chromeController.contentStripVisible) {
                           return 180.0;
                         }
-                        return isMobile ? 80.0 : 115.0;
+                        return isMobile ? 80.0 : 126.0;
                       }(),
                       child: AnimatedOpacity(
                         opacity: 1.0,
@@ -1537,7 +1538,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         child: _buildSkipMarkerButton(),
                       ),
                     ),
-                  if (isCinemaTv ? _showControls : _showPerformanceOverlay)
+                  if (_showPerformanceOverlay)
                     AnimatedPositioned(
                       duration: const Duration(milliseconds: 200),
                       curve: Curves.easeInOut,

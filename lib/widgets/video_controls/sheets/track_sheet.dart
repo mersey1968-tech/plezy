@@ -20,7 +20,9 @@ class TrackSheet extends StatelessWidget {
   final Player player;
   final TrackControlsState trackControlsState;
 
-  const TrackSheet({super.key, required this.player, required this.trackControlsState});
+  final bool? audioOnly;
+
+  const TrackSheet({super.key, required this.player, required this.trackControlsState, this.audioOnly});
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +44,8 @@ class TrackSheet extends StatelessWidget {
             state.sourceAudioTracks.length > 1 &&
             state.onSwitchAudioStreamId != null;
         final useSourceSubtitles = state.canUseSourceSubtitles;
-        final showAudio = useSourceAudio || playerAudioTracks.length > 1;
-        final showSubtitles = state.hasSubtitleControls(tracks);
+        final showAudio = audioOnly ?? (useSourceAudio || playerAudioTracks.length > 1);
+        final showSubtitles = audioOnly == null ? state.hasSubtitleControls(tracks) : audioOnly == false;
 
         final String title;
         final IconData icon;

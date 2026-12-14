@@ -45,6 +45,7 @@ class TrackChapterControls extends StatelessWidget {
 
   /// Whether to hide the chapters and queue buttons (mobile uses content strip instead)
   final bool hideChaptersAndQueue;
+  final bool cinema;
 
   const TrackChapterControls({
     super.key,
@@ -60,6 +61,7 @@ class TrackChapterControls extends StatelessWidget {
     this.onNavigateUp,
     this.onNavigateDown,
     this.hideChaptersAndQueue = false,
+    this.cinema = false,
   });
 
   KeyEventResult _handleButtonKeyEvent(FocusNode _, KeyEvent event, int index, int totalButtons) {
@@ -129,7 +131,7 @@ class TrackChapterControls extends StatelessWidget {
       onFocusChange: onFocusChange,
       onPressed: onPressed,
     );
-    if (!PlatformDetector.isTV()) return button;
+    if (!PlatformDetector.isTV() || cinema) return button;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -141,6 +143,7 @@ class TrackChapterControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (cinema) return _buildCinemaTrackButtons(context);
     return StreamBuilder<Tracks>(
       stream: player.streams.tracks,
       initialData: player.state.tracks,
@@ -400,6 +403,43 @@ class TrackChapterControls extends StatelessWidget {
           child: Row(mainAxisSize: .min, crossAxisAlignment: .stretch, children: buttons),
         );
       },
+    );
+  }
+
+  Widget _buildCinemaTrackButtons(BuildContext context) {
+    final state = trackControlsState;
+    final buttons = <Widget>[];
+    void open(Widget Function() builder) {
+      state.onCancelAutoHide?.call();
+      OverlaySheetController.of(context).show(builder: (_) => builder())
+        .whenComplete(() => state.onStartAutoHide?.call());
+    }
+    void add(IconData icon, String label, VoidCallback? action) {
+      buttons.add(_buildTrackButton(
+        buttonIndex: buttons.length, icon: icon, semanticLabel: label,
+        tooltip: label, buttons: buttons, onPressed: action,
+      ));
+    }
+    add(Symbols.subtitles_rounded, t.videoControls.subtitlesLabel,
+      () => open(() => TrackSheet(player: player, trackControlsState: state, audioOnly: false)));
+    add(Symbols.volume_up_rounded, t.videoControls.audioLabel,
+      () => open(() => TrackSheet(player: player, trackControlsState: state, audioOnly: true)));
+    final android = player;
+    if (android is PlayerAndroid && !android.usingMpvFallback) {
+      add(Icons.image_outlined, 'Picture', () => open(() => ShiningPictureSheet(player: android)));
+    } else {
+      add(_getBoxFitIcon(state.boxFitMode), t.videoControls.aspectRatioButton, state.onCycleBoxFitMode);
+    }
+    add(Icons.settings_outlined, t.videoControls.settingsButton,
+      () => open(() => VideoSettingsSheet(player: player, trackControlsState: state)));
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < buttons.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          buttons[i],
+        ],
+      ],
     );
   }
 
