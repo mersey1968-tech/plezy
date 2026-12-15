@@ -1253,6 +1253,44 @@ void main() {
     });
   });
 
+  group('subtitle preference across backend switch', () {
+    test('explicit off replaces the previous enabled preference', () async {
+      final player = _FakePlayer(
+        tracks: const Tracks(
+          audio: [AudioTrack(id: '1', language: 'eng')],
+          subtitle: [SubtitleTrack(id: 'old-sub', language: 'eng')],
+        ),
+      );
+      final mgr = _make(
+        player: player,
+        mediaInfo: _mediaInfoWithSubtitles(selected: true),
+        preferredSubtitleTrack: const SubtitleTrack(id: 'source:10', language: 'eng'),
+      );
+      await mgr.onSubtitleTrackSelectedByUser(SubtitleTrack.off);
+      expect(mgr.preferredSubtitleTrack, isA<SubtitleOffPreference>());
+      await mgr.onBackendSwitched();
+      await _drainAsync();
+      expect(player.selectedSubtitle.last.id, SubtitleTrack.off.id);
+      mgr.dispose();
+    });
+
+    test('manual selection retains authoritative source identity', () async {
+      final player = _FakePlayer(
+        tracks: const Tracks(
+          audio: [AudioTrack(id: '1', language: 'eng')],
+          subtitle: [SubtitleTrack(id: 'old-sub', language: 'eng')],
+        ),
+      );
+      final mgr = _make(player: player, mediaInfo: _mediaInfoWithSubtitles());
+      await mgr.onSubtitleTrackSelectedByUser(
+        const SubtitleTrack(id: 'old-sub', language: 'eng'),
+        sourceStreamId: 10,
+      );
+      expect((mgr.preferredSubtitleTrack! as SubtitleTrackPreference).track.id, 'source:10');
+      mgr.dispose();
+    });
+  });
+
   group('applyTrackSelection ownership', () {
     const audioTracks = [AudioTrack(id: 'audio-en', language: 'eng'), AudioTrack(id: 'audio-ja', language: 'jpn')];
     const subtitleTracks = [SubtitleTrack(id: 'sub-en', language: 'eng'), SubtitleTrack(id: 'sub-es', language: 'spa')];
