@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-cinema-96-media3-112]
+    branches: [reflite-cinema-96-media3-112-sdk370]
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,10 +61,10 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           dirname "$SDKMANAGER" >> "$GITHUB_PATH"
-          if ! test -s "$SDK/platforms/android-37/android.jar"; then
-            "$SDKMANAGER" --install "platforms;android-37"
+          if ! test -s "$SDK/platforms/android-37.0/android.jar"; then
+            "$SDKMANAGER" --install "platforms;android-37.0"
           fi
-          test -s "$SDK/platforms/android-37/android.jar"
+          test -s "$SDK/platforms/android-37.0/android.jar"
           for version in 27.2.12479018 28.2.13676358; do
             if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
               continue
