@@ -523,7 +523,7 @@ void main() {
       await tester.tapAt(tester.getCenter(find.byIcon(Symbols.arrow_back_rounded)));
       await tester.pumpAndSettle();
       expect(find.text('MKV'), findsNothing);
-      expect(find.text(t.videoSettings.performanceOverlay), findsOneWidget);
+      expect(find.text(t.videoSettings.performanceOverlay), findsNothing);
     });
 
     testWidgets('says so when the server has no file info for the item', (tester) async {
@@ -548,7 +548,7 @@ void main() {
         TrackControlsState(metadata: item, serverId: item.serverId, isLive: true),
       );
 
-      expect(find.text(t.videoSettings.performanceOverlay), findsOneWidget);
+      expect(find.text(t.videoSettings.performanceOverlay), findsNothing);
       expect(find.text(t.mediaMenu.fileInfo), findsNothing);
     });
   });

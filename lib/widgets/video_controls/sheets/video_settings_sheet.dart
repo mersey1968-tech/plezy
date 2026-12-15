@@ -992,13 +992,6 @@ class _VideoSettingsSheetState extends State<VideoSettingsSheet> {
             },
           ),
 
-        // Performance Overlay Toggle
-        _SettingsToggleItem(
-          pref: SettingsService.showPerformanceOverlay,
-          icon: Symbols.analytics_rounded,
-          title: t.videoSettings.performanceOverlay,
-        ),
-
         // File Info for the playing item (#2229), the same breakdown as the
         // library's File Info entry. Read-only, so Watch Together guests get it.
         if (_fileInfoClient() case final client?)
