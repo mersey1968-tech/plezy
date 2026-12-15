@@ -1,0 +1,255 @@
+name: B54 playback fault injection
+on:
+  push:
+    branches: [reflite-b54-playback-fault-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  playback-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 089482848bdeeffe1be3284fe9077f1c17d9ecca
+          path: b54
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+          path: refined
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Execute actual watchdog callbacks and subtitle matching with injected faults
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > C.kt <<'KOTLIN'
+          package androidx.media3.common
+          object C {
+              const val TIME_UNSET = -9223372036854775807L
+              const val TRACK_TYPE_AUDIO=1
+              const val TRACK_TYPE_VIDEO=2
+              const val TRACK_TYPE_TEXT=3
+          }
+          KOTLIN
+          cat > Stubs.kt <<'KOTLIN'
+          package com.edde746.plezy.exoplayer
+          import androidx.media3.common.C
+          import java.util.PriorityQueue
+          class FakeHandler {
+            data class Work(val at:Long,val seq:Long,val task:Runnable)
+            private val tasks=PriorityQueue(compareBy<Work>{it.at}.thenBy{it.seq})
+            private var seq=0L
+            var now=0L; private set
+            fun postDelayed(r:Runnable,delay:Long) { tasks.add(Work(now+delay,seq++,r)) }
+            fun removeCallbacks(r:Runnable) { tasks.removeIf{it.task===r} }
+            fun advance(to:Long) {
+              check(to>=now)
+              while(tasks.isNotEmpty()&&tasks.peek().at<=to) {
+                val work=tasks.remove(); now=work.at;work.task.run()
+              }
+              now=to
+            }
+          }
+          data class Counters(var renderedOutputBufferCount:Int=0,var queuedInputBufferCount:Int=20,var skippedOutputBufferCount:Int=0,var droppedBufferCount:Int=0)
+          data class Format(val id:String?=null,val label:String?=null,val language:String?=null,val sampleMimeType:String?=null,val codecs:String?=null,val channelCount:Int=-1,val sampleRate:Int=-1,val selectionFlags:Int=0,val frameRate:Float=23.976f) {
+            companion object {const val NO_VALUE=-1}
+          }
+          data class TrackGroup(val formats:List<Format>) {
+            val length get()=formats.size
+            fun getFormat(i:Int)=formats[i]
+          }
+          data class Tracks(val groups:List<Group>) {
+            data class Group(val type:Int,val isSelected:Boolean,val mediaTrackGroup:TrackGroup,val supported:Boolean=true) {
+              val length get()=mediaTrackGroup.length
+              fun isTrackSupported(i:Int)=supported
+              fun isTrackSelected(i:Int)=isSelected
+            }
+          }
+          object Player {const val STATE_READY=3;const val STATE_BUFFERING=2}
+          object Build {const val MODEL="virtual"}
+          object Log {fun d(tag:String,message:String) {}}
+          class Delegate {fun onPropertyChange(name:String,value:Boolean) {}}
+          data class Parameters(val speed:Float=1f)
+          class ExoPlayer {
+            var currentPosition=1_200_000L
+            var duration=7_200_000L
+            var bufferedPosition=1_230_000L
+            var isLoading=false
+            var isPlaying=true
+            var playWhenReady=true
+            var playbackState=Player.STATE_READY
+            var videoDecoderCounters:Counters?=Counters()
+            var currentTracks=Tracks(listOf(Tracks.Group(C.TRACK_TYPE_VIDEO,true,TrackGroup(listOf(Format())))))
+            var playbackParameters=Parameters()
+          }
+          class ObservingLoadControl {var startPlaybackVerdict:Boolean?=null;fun reset(){startPlaybackVerdict=null}}
+          KOTLIN
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          rel='android/app/src/main/kotlin/com/edde746/plezy/exoplayer'
+          # Use identical policy files from the compared revisions, as verified below.
+          for name in ('ResumeStallPolicy','BufferingStallPolicy','LoadControlPolicy'):
+              a=(Path('b54')/rel/(name+'.kt')).read_text()
+              b=(Path('refined')/rel/(name+'.kt')).read_text()
+              assert a==b,name
+              Path(name+'.kt').write_text(b)
+          def method(src,name,next_marker):
+              start=src.index('  private fun '+name+'(')
+              end=src.index(next_marker,start+1)
+              return src[start:end]
+          for name in ('B54','Refined'):
+              src=(Path(name.lower())/rel/'ExoPlayerCore.kt').read_text()
+              # Keep actual callback bodies. Replace only the platform wall clock with the fake clock.
+              watch=method(src,'startDecoderHangCheck','  private fun recoverFromBufferingStall(').replace('System.currentTimeMillis()','handler.now')
+              play=method(src,'handleIsPlayingChanged','  private fun handlePlaybackStateChanged(').replace('System.currentTimeMillis()','handler.now')
+              latch=method(src,'claimPlaybackOutputReady','  private val decoderHangListener')
+              classes=src[src.index('  private data class PendingTrackRestore('):src.index('  private data class DvPlaybackInfo(')]
+              subtitle=method(src,'shouldWaitForRestoreTracks','  private fun TrackRestoreMatch.isSelected(')
+              subtitle+=method(src,'normalizedText','  // Tunneling control')
+              fps=method(src,'computeFrameRate','  // Stats')
+              # The harness provides Android/Media3 boundary objects, not alternative recovery logic.
+              head='''package com.edde746.plezy.exoplayer
+          import androidx.media3.common.C
+          class '''+name+'''Harness {
+            private val TAG="fault-lab"
+            val handler=FakeHandler()
+            val player=ExoPlayer()
+            private var exoPlayer:ExoPlayer?=player
+            private var currentMediaGeneration=1
+            private var currentMediaUri:String?="fixture"
+            private val effectivePosition:Long get()=maxOf(player.currentPosition,1_200_000L)
+            private var pendingPlayWhenReady:Boolean?=null
+            private var delegate:Delegate?=null
+            private var currentVideoFormat:Format?=Format()
+            private var detectedFrameRate=23.976f
+            private var disposing=false
+            private var isInitialized=true
+            private var currentTunneledPlayback=false
+            private var decoderInitName:String?="fake-codec"
+            private var firstFrameRendered=false
+            private var decoderHangRunnable:Runnable?=null
+            private var frameWatchdogRunnable:Runnable?=null
+            private var frameWatchdogStartTime=0L
+            private var resumeStallRunnable:Runnable?=null
+            private var resumeStallVerifyRunnable:Runnable?=null
+            private var resumeStallBaselineFrames=0
+            private var resumeStallBaselinePositionMs=0L
+            private var resumeStallRechecksLeft=0
+            private var resumeStallRecoveryCount=0
+            private var loggedResumeStallCap=false
+            private var bufferingStallRunnable:Runnable?=null
+            private var bufferingStallSinceMs=0L
+            private var bufferingStallBaselinePositionMs=0L
+            private var observingLoadControl:ObservingLoadControl?=null
+            private val WATCHDOG_TIMEOUT_MS=8000L
+            private val WATCHDOG_CHECK_INTERVAL_MS=1000L
+            private val DECODER_HANG_TIMEOUT_MS=5000L
+            private val FPS_SAMPLE_COUNT=8
+            val actions=mutableListOf<String>()
+            val logs=mutableListOf<String>()
+            private fun emitLog(level:String,prefix:String,message:String){logs.add(prefix+": "+message)}
+            private fun retryWithDvConversion(reason:String)=false
+            private fun retryVideoDecoderInPlace(reason:String)=false
+            private fun requestFormatFallback(mediaGeneration:Int,uri:String,positionMs:Long,playWhenReady:Boolean,errorMessage:String){actions.add("fallback at "+handler.now+" position "+positionMs)}
+            private fun seekTo(positionMs:Long){actions.add("seek at "+handler.now+" to "+positionMs);player.currentPosition=positionMs}
+            private fun recoverFromBufferingStall(player:ExoPlayer,mediaGeneration:Int,stalledMs:Long){actions.add("buffering recovery at "+handler.now)}
+            fun coldReady(){startFrameWatchdog();startDecoderHangCheck("fake-codec",currentMediaGeneration);handleIsPlayingChanged(true)}
+            fun warmResume(){player.videoDecoderCounters!!.renderedOutputBufferCount=100;handleIsPlayingChanged(true)}
+            fun firstFrame(){player.videoDecoderCounters!!.renderedOutputBufferCount++;claimPlaybackOutputReady()}
+            fun pause(){player.isPlaying=false;player.playWhenReady=false;handleIsPlayingChanged(false)}
+            fun readyBuffered(){player.playbackState=Player.STATE_BUFFERING;player.isPlaying=false;armBufferingStallWatchdog()}
+            fun detect(t:LongArray)=computeFrameRate(t)
+            fun absentSubtitleBlocksTrackProcessing():Boolean {
+                val request=TrackRestoreIdentity(C.TRACK_TYPE_TEXT,0,0,"7",null,"en","application/x-subrip","srt",-1,-1,0)
+                return shouldWaitForRestoreTracks(PendingTrackRestore(null,request,false),player.currentTracks)
+            }
+            fun foreignSubtitleMatch():String? {
+                val req=TrackRestoreIdentity(C.TRACK_TYPE_TEXT,0,0,"7",null,"en","application/x-subrip","srt",-1,-1,0)
+                val wrong=Format(id="9",language="fr",sampleMimeType="application/x-subrip",codecs="srt")
+                val tracks=Tracks(listOf(Tracks.Group(C.TRACK_TYPE_TEXT,false,TrackGroup(listOf(wrong)))))
+                return findTrackRestoreMatch(tracks,req)?.format?.id
+            }
+          '''
+              Path(name+'Harness.kt').write_text(head+classes+watch+play+latch+subtitle+fps+'\n}\n')
+              assert 'if (restorePendingTrackSelection(tracks)) return' in src
+              assert 'if (shouldWaitForRestoreTracks(pending, tracks)) return true' in src
+          src=(Path('refined')/rel/'ExoPlayerCore.kt').read_text()
+          trace=src.split('  private class FilmCadenceTrace {',1)[1].split('  @Volatile private var filmCadenceTrace',1)[0]
+          Path('Cadence.kt').write_text('package com.edde746.plezy.exoplayer\nclass FilmCadenceTrace {'+trace)
+          PY
+          cat > Test.kt <<'KOTLIN'
+          package com.edde746.plezy.exoplayer
+          import kotlin.math.roundToLong
+          fun main() {
+            // A real cold READY callback, one rendered frame then frozen picture and clock.
+            val coldB=B54Harness(); val coldR=RefinedHarness()
+            coldB.coldReady(); coldR.coldReady()
+            coldB.handler.advance(100);coldR.handler.advance(100)
+            coldB.firstFrame();coldR.firstFrame()
+            coldB.handler.advance(15_000); coldR.handler.advance(15_000)
+            check(coldB.actions.isEmpty()&&coldR.actions.isEmpty())
+            check(coldB.logs.any{it.contains("frames rendered, cleared")}&&coldR.logs.any{it.contains("frames rendered, cleared")})
+            println("REPRODUCED: 15-second post-first-frame READY freeze not detected in both builds")
+            val warmB=B54Harness(); val warmR=RefinedHarness()
+            warmB.warmResume();warmR.warmResume()
+            warmB.handler.advance(15_000);warmR.handler.advance(15_000)
+            check(warmB.actions.isEmpty()&&warmR.actions.isEmpty())
+            check(warmB.logs.any{it.contains("Gave up")}&&warmR.logs.any{it.contains("Gave up")})
+            println("REPRODUCED: warm resume with frozen clock gives up at 3 seconds, no recovery at 15 seconds")
+            val goodB=B54Harness();val goodR=RefinedHarness()
+            goodB.warmResume();goodR.warmResume()
+            goodB.handler.advance(500);goodR.handler.advance(500)
+            goodB.player.currentPosition+=1000;goodR.player.currentPosition+=1000
+            goodB.handler.advance(1000);goodR.handler.advance(1000)
+            check(goodB.actions.single().startsWith("seek at 1000")&&goodR.actions.single().startsWith("seek at 1000"))
+            println("CONTROL: clock advances while video frozen, actual resume watchdog requests a seek")
+            val darkB=B54Harness();val darkR=RefinedHarness()
+            darkB.coldReady();darkR.coldReady();darkB.handler.advance(15000);darkR.handler.advance(15000)
+            check(darkB.actions.first().startsWith("fallback at 5000")&&darkR.actions.first().startsWith("fallback at 5000"))
+            println("CONTROL: never-rendered decoder detected at five seconds")
+            val bufferB=B54Harness();val bufferR=RefinedHarness()
+            bufferB.readyBuffered();bufferR.readyBuffered();bufferB.handler.advance(15000);bufferR.handler.advance(15000)
+            check(bufferB.actions.single()=="buffering recovery at 12000"&&bufferR.actions.single()=="buffering recovery at 12000")
+            println("CONTROL: frozen full-buffer STATE_BUFFERING detected at 12 seconds")
+            val pausedB=B54Harness();val pausedR=RefinedHarness()
+            pausedB.warmResume();pausedR.warmResume();pausedB.pause();pausedR.pause()
+            pausedB.handler.advance(15000);pausedR.handler.advance(15000)
+            check(pausedB.actions.isEmpty()&&pausedR.actions.isEmpty())
+            println("CONTROL: paused playback not disturbed")
+            check(B54Harness().absentSubtitleBlocksTrackProcessing()&&RefinedHarness().absentSubtitleBlocksTrackProcessing())
+            println("REPRODUCED: absent requested text group can leave track handling waiting indefinitely")
+            check(B54Harness().foreignSubtitleMatch()=="9"&&RefinedHarness().foreignSubtitleMatch()=="9")
+            println("REPRODUCED: subtitle restore can accept different ID and different language based on codec/group index")
+            for(fps in listOf(24000.0/1001.0,24.0)){
+              var a=0;var b=0
+              val wanted=if(fps<24.0)23.976f else 24f
+              val orig=B54Harness();val refined=RefinedHarness()
+              repeat(1000){ phase->
+                val pts=LongArray(8){i->((i*1_000_000/fps+phase)/1000).roundToLong()*1000L}
+                if(orig.detect(pts)==wanted)a++
+                if(refined.detect(pts)==wanted)b++
+              }
+              println("Metadata-missing fallback "+fps+": correctly detected "+a+"/1000 B54; "+b+"/1000 refined (millisecond PTS)")
+            }
+            fun trace(gap:Long):String {
+                val p=41_708_333L
+                val t=FilmCadenceTrace()
+                for(i in 0L..2881L){
+                    val shift=if(i>=100)gap else 0
+                    t.sample((i*p+shift)/1000,i*p+shift,p)
+                }
+                return t.report
+            }
+            check(trace(500_000_000L)==trace(15_000_000_000L)) { "gap magnitude distinction unexpectedly available" }
+            println("REPRODUCED: 500ms and 15s interruptions produce identical cadence reports: "+trace(15_000_000_000L))
+          }
+          KOTLIN
+          kotlinc C.kt Stubs.kt ResumeStallPolicy.kt BufferingStallPolicy.kt LoadControlPolicy.kt B54Harness.kt RefinedHarness.kt Cadence.kt Test.kt -include-runtime -d fault-lab.jar
+          java -jar fault-lab.jar
