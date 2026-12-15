@@ -108,7 +108,7 @@ private class FakeLoadControl : LoadControl {
   override fun onTracksSelected(
     parameters: LoadControl.Parameters,
     trackGroups: androidx.media3.exoplayer.source.TrackGroupArray,
-    trackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection>
+    trackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection?>
   ) = Unit
 
   override fun onStopped(playerId: androidx.media3.exoplayer.analytics.PlayerId) = Unit
