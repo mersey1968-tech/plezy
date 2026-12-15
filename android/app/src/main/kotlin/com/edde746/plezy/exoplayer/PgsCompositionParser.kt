@@ -5,12 +5,12 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.text.Cue
-import androidx.media3.common.util.Consumer
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SubtitleParser
+import java.util.function.Consumer
 import java.util.zip.Inflater
 import kotlin.math.min
 import kotlin.math.roundToInt
