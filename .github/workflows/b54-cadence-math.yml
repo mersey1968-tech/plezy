@@ -1,0 +1,91 @@
+name: B54 exact cadence-math and diagnostic tests
+on:
+  push:
+    branches: [reflite-b54-cadence-math-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extracted-production-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Extract unchanged trace and phase arithmetic from the pinned production source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          core=Path('android/app/src/main/kotlin/com/edde746/plezy/exoplayer/ExoPlayerCore.kt').read_text()
+          trace=core.split('  private class FilmCadenceTrace {',1)[1].split('  @Volatile private var filmCadenceTrace',1)[0]
+          periods=core.split('  private fun diagnosticCadencePeriodNs',1)[1].split('  private class FilmCadenceTrace',1)[0]
+          stage=Path('scripts/stage_shining_renderer.py').read_text()
+          egl=stage.split('    @Volatile private var filmPresentReferenceNs = 0L',1)[1].split('"""',1)[0]
+          egl='    @Volatile private var filmPresentReferenceNs = 0L'+egl
+          # Expose only the input function for exercising the unchanged body.
+          egl=egl.replace('private fun recordFilmPresentInterval','fun recordFilmPresentInterval')
+          snippet=stage.split('# 25.000 fps / 50 Hz:',1)[1]
+          old=snippet.split('old = """',1)[1].split('"""',1)[0]
+          new=snippet.split('new = """',1)[1].split('"""',1)[0]
+          def scheduler(name,body):
+              return 'fun '+name+'(gridTarget: Long, period: Long, anchor: Long, now: Long, earliest: Long, filmPresentReferenceNs: Long): Pair<Long,Int> {\nvar gridResets=0\n'+body+'\nreturn target to gridResets\n}\n'
+          Path('Extracted.kt').write_text('fun diagnosticCadencePeriodNs'+periods+'\nclass FilmCadenceTrace {'+trace+'\nclass EGLProbe {\n'+egl+'\n}\n'+scheduler('older',old)+scheduler('refined',new))
+          PY
+          cat > Test.kt <<'KOTLIN'
+          import kotlin.math.abs
+          import kotlin.random.Random
+          fun main() {
+              val sources=listOf(24000f/1001f,24f,25f,30000f/1001f,30f,50f,60000f/1001f,60f)
+              val periods=listOf(41708333L,41666667L,40000000L,33366667L,33333333L,20000000L,16683333L,16666667L)
+              var intervals=0
+              for ((fps,period) in sources.zip(periods)) {
+                  check(diagnosticCadencePeriodNs(fps)==period)
+                  val trace=FilmCadenceTrace()
+                  val probe=EGLProbe()
+                  probe.configureFilmPresentationProbe(period)
+                  probe.recordFilmPresentInterval(period)
+                  for (i in 0..2880) trace.sample(i*period/1000,i*period,period)
+                  repeat(2880) { probe.recordFilmPresentInterval(period) }
+                  check(trace.report.contains("intervals=2880") && trace.report.count{it=='='}>5)
+                  check(Regex("outliers=0").findAll(trace.report).count()==2) { trace.report }
+                  check(probe.filmPresentationReport().contains("EGL presents=2880") && probe.filmPresentationReport().contains("outliers=0")) { probe.filmPresentationReport() }
+                  intervals+=5760
+              }
+              println("Clean scheduled and EGL timestamp intervals verified: "+intervals)
+              val probe=EGLProbe()
+              probe.configureFilmPresentationProbe(40000000)
+              probe.recordFilmPresentInterval(40000000)
+              repeat(41) { probe.recordFilmPresentInterval(20000000); probe.recordFilmPresentInterval(60000000) }
+              repeat(2880-82) { probe.recordFilmPresentInterval(40000000) }
+              check(probe.filmPresentationReport().contains("outliers=82")) { probe.filmPresentationReport() }
+              println("Injected 20/60 ms presentation intervals: detected all 82 of 2880")
+              // Verify exact phase math, not GPU scheduling or actual HDMI output.
+              val rng=Random(54)
+              val p=20_000_000L
+              var changes=0
+              repeat(50000) {
+                  val anchor=1_000_000_000L+rng.nextLong(-p,p)
+                  val now=2_000_000_000L+rng.nextLong(-p,p)
+                  val earliest=anchor+Math.floorDiv(now+p/4-anchor+p-1,p)*p
+                  val grid=earliest-2*p+rng.nextLong(-p,p)
+                  val a=older(grid,p,anchor,now,earliest,40000000)
+                  val b=refined(grid,p,anchor,now,earliest,40000000)
+                  check(Math.floorMod(b.first-anchor,p)==0L) { "Not on midpoint grid: "+b }
+                  check(b.first>=now+p/4 && b.first<=now+p*4)
+                  if(a!=b) changes++
+                  check(older(grid,p,anchor,now,earliest,41708333)==refined(grid,p,anchor,now,earliest,41708333))
+              }
+              println("50,000 synthetic 25/50 phase decisions; changed "+changes+"; 23.976 branch unchanged")
+          }
+          KOTLIN
+          kotlinc Extracted.kt Test.kt -include-runtime -d cadence.jar
+          java -jar cadence.jar
