@@ -202,6 +202,84 @@ assert s.count(old) == 1
 s = s.replace(old, old + '\n    fun midpointReport() = "Midpoint requests=$gridFrames resets=$gridResets"', 1)
 p.write_text(s)
 
+# 25fps-only extra display-refresh lead, plus a non-allocating frame-ID trace.
+# This is a separate reversible experiment; shader code and native 4K untouched.
+s = p.read_text()
+old = "val earliest=anchor+((now-anchor+period*2+period-1)/period)*period-period/2"
+assert s.count(old) == 1
+s = s.replace(old, old + " + (if (filmPresentReferenceNs == 40000000L) period else 0L)", 1)
+old = "            if (target<now+period/4 || target>now+period*4) {"
+assert s.count(old) == 1
+s = s.replace(old, "            if (target<now+period/4 || target>now+period*5) {", 1)
+old = "    fun midpointReport() = " + '"Midpoint requests=$gridFrames resets=$gridResets"'
+assert s.count(old) == 1
+s = s.replace(old, """    private var gridMeasurementTarget = 0L
+    private val gridTraceIds = LongArray(64) { -1L }
+    private val gridTraceTargets = LongArray(64)
+    private var previousMeasuredGridTarget = 0L
+    @Volatile private var gridMinSubmitLeadNs = Long.MAX_VALUE
+    @Volatile private var gridActualOutliers = 0L
+    @Volatile private var gridOtherOutliers = 0L
+    fun midpointReport(): String {
+        val lead = gridMinSubmitLeadNs
+        return "Midpoint requests=$gridFrames resets=$gridResets lead min=" +
+            (if (lead == Long.MAX_VALUE) "n/a" else (lead / 100000L / 10.0).toString() + "ms") +
+            "\\nEGL outliers: on-grid=$gridActualOutliers other=$gridOtherOutliers"
+    }
+    private fun traceGridFrame(id: Long) {
+        if (filmPresentReferenceNs != 40000000L) return
+        val slot = (id and 63L).toInt()
+        gridTraceIds[slot] = id
+        gridTraceTargets[slot] = gridMeasurementTarget
+        if (gridMeasurementTarget > 0L) {
+            gridMinSubmitLeadNs = minOf(gridMinSubmitLeadNs, gridMeasurementTarget-System.nanoTime())
+        }
+    }
+    private fun traceGridPresent(id: Long, actual: Long, previousActual: Long) {
+        if (filmPresentReferenceNs != 40000000L) return
+        val slot = (id and 63L).toInt()
+        val target = if (gridTraceIds[slot] == id) gridTraceTargets[slot] else 0L
+        if (actual > 0L && previousActual > 0L) {
+            val dt = actual-previousActual
+            if (dt in 1L..250000000L && kotlin.math.abs(dt-40000000L)>4800000L) {
+                if (target > 0L && previousMeasuredGridTarget > 0L &&
+                    kotlin.math.abs(target-previousMeasuredGridTarget-40000000L)<=4800000L) {
+                    gridActualOutliers++
+                } else gridOtherOutliers++
+            }
+        }
+        previousMeasuredGridTarget = if (actual > 0L) target else 0L
+    }
+""", 1)
+old = "        gridFresh=false"
+assert s.count(old) == 1
+s = s.replace(old, old + "\n        gridMeasurementTarget=0L", 1)
+old = "android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),target)) gridFrames++"
+assert s.count(old) == 1
+s = s.replace(old, """android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),target)) {
+            gridFrames++
+            if (filmPresentReferenceNs == 40000000L) gridMeasurementTarget=target
+        }""", 1)
+old = "val t = actualTime(frameIds.peekFirst())"
+assert s.count(old) == 1
+s = s.replace(old, "val measuredId = frameIds.peekFirst()\n            val t = actualTime(measuredId)", 1)
+old = "frameIds.removeFirst()"
+assert s.count(old) == 1
+s = s.replace(old, old + "\n            traceGridPresent(measuredId, t, lastPresented)", 1)
+old = "if (id>=0L) frameIds.addLast(id)"
+assert s.count(old) == 1
+s = s.replace(old, "if (id>=0L) { traceGridFrame(id); frameIds.addLast(id) }", 1)
+old = '        filmPresentSummary="No valid EGL present timestamps"'
+assert s.count(old) == 1
+s = s.replace(old, old + """
+        gridTraceIds.fill(-1L)
+        gridTraceTargets.fill(0L)
+        previousMeasuredGridTarget=0L
+        gridMinSubmitLeadNs=Long.MAX_VALUE
+        gridActualOutliers=0L
+        gridOtherOutliers=0L""", 1)
+p.write_text(s)
+
 for name in ("reflite", "bbc-luts"):
     shutil.copytree(proj / "assets" / name, dst / "assets" / name, dirs_exist_ok=True)
 jni = dst / "jniLibs/arm64-v8a"
