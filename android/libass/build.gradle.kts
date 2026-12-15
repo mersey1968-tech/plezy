@@ -9,7 +9,7 @@ plugins {
 
 android {
   namespace = "com.edde746.plezy.libass"
-  compileSdk = 36
+  compileSdk = 37
   // Matches the app's latest stable NDK so every project-owned native library
   // is built with the same 16 KB page-size-capable libc++ toolchain. That copy
   // is NOT what ships: the app packages the mpv-android AAR's copy with top
@@ -54,8 +54,8 @@ kotlin {
 dependencies {
   implementation("androidx.annotation:annotation:1.10.0")
   implementation("androidx.annotation:annotation-experimental:1.6.0")
-  implementation("androidx.media3:media3-exoplayer:1.11.0")
-  implementation("androidx.media3:media3-ui:1.11.0")
+  implementation("androidx.media3:media3-exoplayer:1.12.0-rc01")
+  implementation("androidx.media3:media3-ui:1.12.0-rc01")
 
   testImplementation("junit:junit:4.13.2")
 }
