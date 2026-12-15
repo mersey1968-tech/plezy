@@ -483,7 +483,9 @@ class ExoPlayerCore(private val activity: Activity) :
         "Path: $shiningStatus\n" +
         "Decoder rendered/dropped: ${player.videoDecoderCounters?.renderedOutputBufferCount}/${player.videoDecoderCounters?.droppedBufferCount}\n\n" +
         filmCadenceTrace.report + "\n\n" +
-        (shiningView?.filmPresentationReport() ?: "Native presentation timestamps not available")
+        (shiningView?.filmPresentationReport() ?: "Native presentation timestamps not available") +
+        (if (periodNs == 40000000L) shiningView?.let { "\n" + it.midpointReport() }.orEmpty() else "") +
+        "\nStartup: ${resumeFirstFrameMs}ms, restore seeks=$resumeRestoreSeeks, reloads=$resumeReloads"
       android.app.AlertDialog.Builder(activity)
         .setTitle("AFR measurement — 120 seconds")
         .setMessage(report)
@@ -540,6 +542,15 @@ class ExoPlayerCore(private val activity: Activity) :
   private val audioTrackGroupMap = mutableMapOf<String, TrackGroup>()
   private val subtitleTrackGroupMap = mutableMapOf<String, TrackGroup>()
   private var pendingTrackRestore: PendingTrackRestore? = null
+  // Keep the viewer's requested text identity separate from transient
+  // renderer selection snapshots ("no" during a resume/reload is not intent).
+  private var requestedSubtitleIdentity: TrackRestoreIdentity? = null
+  private var requestedSubtitlesOff = false
+  private var resumeOpenTimeMs = 0L
+  private var resumeFirstFrameMs = -1L
+  private var resumeTargetMs = 0L
+  private var resumeRestoreSeeks = 0
+  private var resumeReloads = 0
 
   private data class PendingTrackRestore(
     val audio: TrackRestoreIdentity?,
@@ -1406,6 +1417,12 @@ class ExoPlayerCore(private val activity: Activity) :
     renderSubtitleCues(incoming)
   }
 
+  private fun clearDisplayedSubtitleCues() {
+    lastSubtitleCues = emptyList()
+    subtitleView?.setCues(emptyList())
+    bitmapSubtitleView?.setCues(emptyList())
+  }
+
   private fun renderSubtitleCues(cues: List<Cue>) {
     val textCues = cues.filter { it.bitmap == null }
     val bitmapCues = cues.filter { it.bitmap != null }
@@ -1491,13 +1508,17 @@ class ExoPlayerCore(private val activity: Activity) :
         cancelBufferingStallWatchdog()
         // Restore start position if it was lost during track reselection
         // (e.g. tunneling state change in onTracksChanged triggers renderer teardown)
-        if (pendingStartPositionMs > 0L) {
+        val pendingPosition = pendingStartPositionMs
+        // Consume before seeking: a synchronous/reentrant READY cannot replay
+        // the restore. Never seek again for a legitimate near-zero start.
+        pendingStartPositionMs = 0L
+        if (pendingPosition > 1000L) {
           val currentPos = exoPlayer?.currentPosition ?: 0L
-          if (currentPos < 1000L) {
-            emitLog("warn", "state", "Position lost (at ${currentPos}ms, expected ${pendingStartPositionMs}ms) — restoring")
-            exoPlayer?.seekTo(pendingStartPositionMs)
+          if (currentPos < 1000L && pendingPosition - currentPos > 1000L) {
+            resumeRestoreSeeks++
+            emitLog("warn", "state", "Position lost (at ${currentPos}ms, expected ${pendingPosition}ms) — restoring once")
+            exoPlayer?.seekTo(pendingPosition)
           }
-          pendingStartPositionMs = 0L
         }
         val pendingPlay = pendingPlayWhenReady
         val currentPlayWhenReady = exoPlayer?.playWhenReady
@@ -1547,7 +1568,8 @@ class ExoPlayerCore(private val activity: Activity) :
     // Player.Listener does not identify the originating MediaItem. A queued
     // callback from the replaced item must not publish tracks for the new one;
     // generation-bound unsupported-format handling lives in AnalyticsListener.
-    if (tracks != exoPlayer?.currentTracks) {
+    if (tracks != exoPlayer?.currentTracks ||
+        exoPlayer?.currentMediaItem?.mediaId?.toIntOrNull() != currentMediaGeneration) {
       Log.d(TAG, "Ignoring stale track callback")
       return
     }
@@ -1819,6 +1841,7 @@ class ExoPlayerCore(private val activity: Activity) :
         "reason=$reason, decoder=${previousDecoder ?: "unknown"}"
     )
 
+    resumeReloads++
     setCurrentMediaSource(player, uri, savedPosition)
     player.prepare()
     player.playWhenReady = savedPlayWhenReady
@@ -1904,6 +1927,9 @@ class ExoPlayerCore(private val activity: Activity) :
     audioRecoveryAttempts++
     val savedPosition = maxOf(player.currentPosition, effectivePosition)
     val savedPlayWhenReady = player.playWhenReady
+    // Audio recovery also recreates the source/TrackGroups. Capture intent
+    // before tearing down the old tracks, like the video and DV recovery paths.
+    pendingTrackRestore = pendingTrackRestore ?: captureTrackRestore()
     val previousAudioTrackConfig = lastAudioTrackConfig
     pendingStartPositionMs = savedPosition
     pendingPlayWhenReady = savedPlayWhenReady
@@ -1916,7 +1942,11 @@ class ExoPlayerCore(private val activity: Activity) :
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
     cancelBufferingStallWatchdog()
-    applyTrackSelectorPolicy(reason = "audio recovery", forceSelector = true)
+    // Bare TrackSelectionOverrides refer to TrackGroups from the old source.
+    applyTrackSelectorPolicy(
+      reason = "audio recovery", forceSelector = true,
+      clearAudioOverrides = true, clearTextOverrides = true
+    )
 
     emitLog(
       "warn",
@@ -1926,6 +1956,7 @@ class ExoPlayerCore(private val activity: Activity) :
         "lastOutput=${describeAudioTrackConfig(previousAudioTrackConfig)}, actions=$lastAudioRecoveryAction"
     )
 
+    resumeReloads++
     setCurrentMediaSource(player, uri, savedPosition)
     player.prepare()
     player.playWhenReady = savedPlayWhenReady
@@ -2404,9 +2435,12 @@ class ExoPlayerCore(private val activity: Activity) :
     val tracks = exoPlayer?.currentTracks ?: return null
     val audio = captureSelectedTrackIdentity(tracks, C.TRACK_TYPE_AUDIO)
       ?: captureMappedTrackIdentity(selectedAudioTrackId, audioTrackGroupMap, C.TRACK_TYPE_AUDIO)
-    val subtitle = captureSelectedTrackIdentity(tracks, C.TRACK_TYPE_TEXT)
-      ?: captureMappedTrackIdentity(selectedSubtitleTrackId, subtitleTrackGroupMap, C.TRACK_TYPE_TEXT)
-    val subtitleDisabled = subtitle == null && selectedSubtitleTrackId == "no"
+    val subtitle = if (requestedSubtitlesOff) null else (
+      requestedSubtitleIdentity
+        ?: captureSelectedTrackIdentity(tracks, C.TRACK_TYPE_TEXT)
+        ?: captureMappedTrackIdentity(selectedSubtitleTrackId, subtitleTrackGroupMap, C.TRACK_TYPE_TEXT)
+      )
+    val subtitleDisabled = requestedSubtitlesOff
 
     if (audio == null && subtitle == null && !subtitleDisabled) return null
     return PendingTrackRestore(audio, subtitle, subtitleDisabled)
@@ -3129,6 +3163,8 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private fun setCurrentMediaSource(player: ExoPlayer, uri: String, positionMs: Long) {
+    // Clear the previous source's displayed cues, never shift the media clock.
+    clearDisplayedSubtitleCues()
     val mediaSource = buildPlaybackMediaSource(uri)
     if (mediaSource == null) {
       player.setMediaItem(buildMediaItem(uri), positionMs)
@@ -3194,6 +3230,12 @@ class ExoPlayerCore(private val activity: Activity) :
     val hasAnyVideoGroup = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
     val hasSelectedVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
     if (!hasAnyVideoGroup || hasSelectedVideo) return
+    // Supported but temporarily unselected video can occur while the
+    // selector rebuilds on a seek/resume. Do not switch backend prematurely.
+    if (tracks.groups.any { group ->
+        group.type == C.TRACK_TYPE_VIDEO &&
+          (0 until group.length).any { group.isTrackSupported(it) }
+      }) return
 
     if (retryWithDvConversion("video track not selected")) return
     emitLog("warn", "fallback", "Video track present but not selected (unsupported codec)")
@@ -3366,6 +3408,10 @@ class ExoPlayerCore(private val activity: Activity) :
       val mediaGeneration = mediaGenerationAt(eventTime) ?: return
       if (mediaGeneration != currentMediaGeneration) return
       hasRenderedVideoFrameForMedia = true
+      if (resumeOpenTimeMs != 0L && resumeFirstFrameMs < 0L) {
+        resumeFirstFrameMs = android.os.SystemClock.elapsedRealtime() - resumeOpenTimeMs
+        emitLog("info", "startup", "First frame after ${resumeFirstFrameMs}ms at ${exoPlayer?.currentPosition}ms (target=${resumeTargetMs}ms)")
+      }
       if (claimPlaybackOutputReady()) {
         emitLog("debug", "decoder-hang", "First frame rendered — decoder OK")
         logNativeDvFirstFrameIfNeeded()
@@ -3467,7 +3513,11 @@ class ExoPlayerCore(private val activity: Activity) :
         }
 
         // Secondary safety net: video track exists but was deselected (unsupported codec)
-        if (hasAnyVideoGroup && !hasVideoTrack) {
+        if (hasAnyVideoGroup && !hasVideoTrack &&
+            player.currentTracks.groups.none { group ->
+              group.type == C.TRACK_TYPE_VIDEO &&
+                (0 until group.length).any { group.isTrackSupported(it) }
+            }) {
           emitLog("warn", "watchdog", "Video track deselected — triggering fallback")
           stopFrameWatchdog()
           if (retryWithDvConversion("watchdog: video track deselected")) return
@@ -3475,14 +3525,14 @@ class ExoPlayerCore(private val activity: Activity) :
           requestFormatFallback(
             mediaGeneration = mediaGeneration,
             uri = uri,
-            positionMs = player.currentPosition,
+            positionMs = maxOf(player.currentPosition, effectivePosition),
             playWhenReady = player.playWhenReady,
             errorMessage = "Video track present but no decoder available"
           )
           return
         }
 
-        if (elapsed >= WATCHDOG_TIMEOUT_MS && player.isPlaying && hasVideoTrack) {
+        if (elapsed >= WATCHDOG_TIMEOUT_MS && player.isPlaying && hasAnyVideoGroup) {
           emitLog("warn", "watchdog", "0 frames rendered after ${elapsed}ms — triggering fallback")
           stopFrameWatchdog()
           if (retryWithDvConversion("watchdog: black screen after ${elapsed}ms")) return
@@ -3492,7 +3542,7 @@ class ExoPlayerCore(private val activity: Activity) :
           requestFormatFallback(
             mediaGeneration = mediaGeneration,
             uri = uri,
-            positionMs = player.currentPosition,
+            positionMs = maxOf(player.currentPosition, effectivePosition),
             playWhenReady = player.playWhenReady,
             errorMessage = "Black screen detected: 0 video frames rendered after ${elapsed}ms"
           )
@@ -3750,6 +3800,11 @@ class ExoPlayerCore(private val activity: Activity) :
   ) {
     if (!isInitialized) return
 
+    resumeOpenTimeMs = android.os.SystemClock.elapsedRealtime()
+    resumeTargetMs = startPositionMs
+    resumeFirstFrameMs = -1L
+    resumeRestoreSeeks = 0
+    resumeReloads = 0
     stopFrameWatchdog()
     cancelDecoderHangCheck()
     cancelResumeStallWatchdog()
@@ -3833,6 +3888,8 @@ class ExoPlayerCore(private val activity: Activity) :
     subtitleTrackGroupMap.clear()
     selectedAudioTrackId = null
     selectedSubtitleTrackId = null
+    requestedSubtitleIdentity = null
+    requestedSubtitlesOff = false
     pendingTrackRestore = null
 
     // Build external subtitle sources before prepare. Container sidecars are
@@ -4139,6 +4196,7 @@ class ExoPlayerCore(private val activity: Activity) :
       clearTextOverrides = true
     )
 
+    resumeReloads++
     setCurrentMediaSource(player, uri, savedPosition)
     player.prepare()
     player.playWhenReady = savedPlayWhenReady
@@ -4232,12 +4290,17 @@ class ExoPlayerCore(private val activity: Activity) :
 
   fun selectSubtitleTrack(trackId: String?) {
     if (trackId == null || trackId == "no") {
+      requestedSubtitleIdentity = null
+      requestedSubtitlesOff = true
+      pendingTrackRestore = pendingTrackRestore?.copy(subtitle = null, subtitleDisabled = true)
+      clearDisplayedSubtitleCues()
       selectedSubtitleTrackId = "no"
       // Flip the tunneling block in the same parameters update as the text
       // disable so the renderer re-initializes once, not twice.
       updateAssSubtitlesForTunneling(false)
       applyTrackSelectorPolicy(
         reason = "subtitle disabled",
+        clearTextOverrides = true,
         textDisabled = true
       )
       delegate?.onPropertyChange("sid", "no")
@@ -4245,6 +4308,11 @@ class ExoPlayerCore(private val activity: Activity) :
     }
 
     val trackGroup = subtitleTrackGroupMap[trackId] ?: return
+    requestedSubtitleIdentity = captureMappedTrackIdentity(trackId, subtitleTrackGroupMap, C.TRACK_TYPE_TEXT)
+    requestedSubtitlesOff = false
+    pendingTrackRestore = pendingTrackRestore?.copy(
+      subtitle = requestedSubtitleIdentity, subtitleDisabled = false
+    )
     selectedSubtitleTrackId = trackId
     updateAssSubtitlesForTunneling(isAssSubtitleFormat(trackGroup.getFormat(0)))
     applyTrackSelectorPolicy(
@@ -4301,6 +4369,8 @@ class ExoPlayerCore(private val activity: Activity) :
           textDisabled = false
         )
         selectedSubtitleTrackId = null
+        requestedSubtitleIdentity = null
+        requestedSubtitlesOff = false
 
         setCurrentMediaSource(player, mediaUri, savedPosition)
         player.prepare()
@@ -4767,6 +4837,8 @@ class ExoPlayerCore(private val activity: Activity) :
     emitSeekable(false, force = true)
     selectedAudioTrackId = null
     selectedSubtitleTrackId = null
+    requestedSubtitleIdentity = null
+    requestedSubtitlesOff = false
     pendingTrackRestore = null
     audioTrackGroupMap.clear()
     subtitleTrackGroupMap.clear()
