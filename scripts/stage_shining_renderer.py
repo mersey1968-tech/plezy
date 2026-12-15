@@ -163,6 +163,45 @@ assert s.count(anchor) == 1
 s = s.replace(anchor, anchor + "            resetFilmPresentationReport()\n", 1)
 p.write_text(s)
 
+# 25.000 fps / 50 Hz: use the measured vsync midpoint, not the previous
+# slowly-corrected phase. Preserve every other scheduler branch and gate.
+s = p.read_text()
+old = """        var target=gridTarget+period*2
+        if (gridTarget==0L || target<now+period/4 || target>now+period*4) {
+            target=earliest
+            gridResets++
+        } else {
+            val phase=(target-anchor+period/2)%period
+            val error=if (phase>period/2) phase-period else phase
+            target-=error.coerceIn(-250000L,250000L)
+        }"""
+assert s.count(old) == 1, "Pinned 720p/50Hz midpoint scheduler changed"
+new = """        var target=gridTarget+period*2
+        if (filmPresentReferenceNs == 40000000L && gridTarget != 0L) {
+            // Snap to the nearest midpoint of the measured 50Hz grid.
+            // Validate after phase adjustment, so we never ask EGL to
+            // present a frame on a midpoint whose lead time has expired.
+            val phase=Math.floorMod(target-anchor+period/2,period)
+            val error=if (phase>period/2) phase-period else phase
+            target-=error
+            if (target<now+period/4 || target>now+period*4) {
+                target=earliest
+                gridResets++
+            }
+        } else if (gridTarget==0L || target<now+period/4 || target>now+period*4) {
+            target=earliest
+            gridResets++
+        } else {
+            val phase=(target-anchor+period/2)%period
+            val error=if (phase>period/2) phase-period else phase
+            target-=error.coerceIn(-250000L,250000L)
+        }"""
+s = s.replace(old, new, 1)
+old = "    fun filmPresentationReport() = filmPresentSummary"
+assert s.count(old) == 1
+s = s.replace(old, old + '\n    fun midpointReport() = "Midpoint requests=$gridFrames resets=$gridResets"', 1)
+p.write_text(s)
+
 for name in ("reflite", "bbc-luts"):
     shutil.copytree(proj / "assets" / name, dst / "assets" / name, dirs_exist_ok=True)
 jni = dst / "jniLibs/arm64-v8a"
