@@ -29,7 +29,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p lab-reports
-          flutter test --machine test/screens/video_player test/media/media_display_criteria_test.dart test/media/playback_timeline_test.dart test/mpv test/services/display_mode_service_test.dart test/services/episode_navigation_service_test.dart test/services/playback_progress_tracker_test.dart test/services/playback_report_session_test.dart test/services/playback_subtitle_resolver_test.dart test/services/subtitle_preference_test.dart test/widgets/performance_overlay_active_test.dart test/widgets/performance_stats_service_test.dart test/widgets/paused_picture_dimmer_test.dart test/widgets/video_controls_test.dart test/widgets/track_sheet_test.dart | tee lab-reports/flutter.jsonl
+          flutter test --machine test/screens/video_player test/media/media_display_criteria_test.dart test/media/playback_timeline_test.dart test/mpv test/services/display_mode_service_test.dart test/services/episode_navigation_service_test.dart test/services/playback_progress_tracker_test.dart test/services/playback_report_session_test.dart test/services/playback_subtitle_resolver_test.dart test/services/subtitle_preference_test.dart test/services/player_sync_offsets_test.dart test/widgets/performance_overlay_active_test.dart test/widgets/performance_stats_service_test.dart test/widgets/paused_picture_dimmer_test.dart test/widgets/video_controls_test.dart test/widgets/track_sheet_test.dart | tee lab-reports/flutter.jsonl
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -68,8 +68,8 @@ jobs:
           fi
           MAIN=android/app/src/main/kotlin/com/edde746/plezy
           TEST=android/app/src/test/kotlin/com/edde746/plezy
-          kotlinc "$MAIN/shared/DisplayModeSelector.kt" "$MAIN/mpv/PresentedFrameRate.kt" "$TEST/shared/DisplayModeSelectorTest.kt" "$TEST/mpv/PresentedFrameRateTest.kt" -cp "$D/junit.jar:$D/hamcrest.jar" -include-runtime -d "$D/tests.jar"
-          java -cp "$D/tests.jar:$D/junit.jar:$D/hamcrest.jar" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.mpv.PresentedFrameRateTest | tee lab-reports/native-cadence.txt
+          kotlinc "$MAIN/shared/DisplayModeSelector.kt" "$MAIN/mpv/PresentedFrameRate.kt" "$TEST/shared/DisplayModeSelectorTest.kt" "$TEST/mpv/PresentedFrameRateTest.kt" "$MAIN/exoplayer/SubtitleClock.kt" "$TEST/exoplayer/SubtitleClockTest.kt" -cp "$D/junit.jar:$D/hamcrest.jar" -include-runtime -d "$D/tests.jar"
+          java -cp "$D/tests.jar:$D/junit.jar:$D/hamcrest.jar" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.mpv.PresentedFrameRateTest com.edde746.plezy.exoplayer.SubtitleClockTest | tee lab-reports/native-cadence.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

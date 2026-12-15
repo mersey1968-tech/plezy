@@ -493,7 +493,7 @@ internal class SubtitleDelayRenderer(
   private val delayUs: AtomicLong
 ) : Renderer by delegate {
   override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
-    delegate.render(positionUs - delayUs.get(), elapsedRealtimeUs)
+    delegate.render(SubtitleClock.contentTimeUs(positionUs, delayUs.get()), elapsedRealtimeUs)
   }
 }
 

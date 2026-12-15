@@ -134,7 +134,6 @@ class ExoPlayerCore(private val activity: Activity) :
     /** Per-frame "video is at X" logcat stream (tag AssFrameCb) for diagnosing
      *  ASS subtitle lag against the libass pipeline's render/swap lines. */
     private const val ASS_FRAME_LOGS = false
-    private const val ASS_SYNC_LOG_INTERVAL_FRAMES = 120L
 
     /** Auto-calibrate the subtitle/video layer offset per device (API 34+) by measuring the
      *  video vs overlay plane present timing. See [AssLatencyCalibrator]. Falls back to the
@@ -366,7 +365,6 @@ class ExoPlayerCore(private val activity: Activity) :
   @Volatile private var contentFrameRate: Float = -1f
 
   @Volatile private var fpsTimestampCount = 0
-  private var assSyncFrameCount = 0L
 
   // Audio focus
   private var audioFocusManager: AudioFocusManager? = null
@@ -1265,7 +1263,7 @@ class ExoPlayerCore(private val activity: Activity) :
         } else {
           0L
         }
-        assView?.requestRender(presentationTimeUs - subtitleDelayUs.get() - videoLatencyUs, releaseTimeNs)
+        assView?.requestRender(SubtitleClock.contentTimeUs(presentationTimeUs, subtitleDelayUs.get(), videoLatencyUs), releaseTimeNs)
         if (ASS_LATENCY_AUTOCAL && assView != null && Build.VERSION.SDK_INT >= 34) {
           val calibrator = latencyCalibrator ?: surfaceView?.let { sv ->
             AssLatencyCalibrator(
@@ -1283,29 +1281,6 @@ class ExoPlayerCore(private val activity: Activity) :
             }
           }
           calibrator?.probeVideo(releaseTimeNs, fps)
-        }
-        assSyncFrameCount++
-        if (assView != null && assSyncFrameCount % ASS_SYNC_LOG_INTERVAL_FRAMES == 0L) {
-          emitLog(
-            "info",
-            "ass-sync",
-            "frames=$assSyncFrameCount swaps=${assView.swapCount} late=${assView.lateSwapCount} " +
-              "phaseLeadMs=${assView.phaseLeadMs} swapLeadMs=${assView.swapLeadMs} frameOffMs=${videoLatencyUs / 1000} sleepMs=${assView.lastScheduledSleepMs} " +
-              "headroomMs=${assView.lastSwapHeadroomMs} leadMs=${assView.lastSwapLeadMs} " +
-              "minLeadMs=${assView.minLeadChangedMs?.toString() ?: "n/a"} " +
-              "present=${assView.presentSource} " +
-              "presentErrMs=${assView.lastPresentErrorMs?.toString() ?: "n/a"} " +
-              "worstPresentMs=${assView.worstPresentErrorMs?.toString() ?: "n/a"} " +
-              "presentHist=${assView.presentErrorHistogram.joinToString(",")} " +
-              "presentMeasured=${assView.presentMeasuredCount} " +
-              "presentInvalid=${assView.presentInvalidCount} presentDropped=${assView.presentDroppedCount} " +
-              "render=${assView.changedRenderCount}/${assView.renderCount} " +
-              "libassMs=${assView.lastLibassMs}/${assView.maxLibassMs} libassHist=${assView.libassMsHistogram.joinToString(",")} " +
-              "spec=${assView.specHits}/${assView.specMisses}/${assView.specSkips} " +
-              "prefetch=${assView.prefetchCount} blankClears=${assView.blankClearCount} " +
-              "coalesced=${assView.coalescedRequestCount} stale=${assView.staleGenerationCount}/${assView.staleBeforeSwapCount} " +
-              "superseded=${assView.supersededBeforeSwapCount}"
-          )
         }
         if (ASS_FRAME_LOGS) {
           // Reference stream for subtitle-lag diagnosis: the video frame ExoPlayer
@@ -3862,7 +3837,6 @@ class ExoPlayerCore(private val activity: Activity) :
     detectedFrameRate = -1f
     this.contentFrameRate = contentFrameRate
     fpsTimestampCount = 0
-    assSyncFrameCount = 0
 
     // Reset DV7 retry flag when opening a different file
     if (uri != currentMediaUri) {
@@ -4204,7 +4178,6 @@ class ExoPlayerCore(private val activity: Activity) :
     audioDecoderInitName = null
     detectedFrameRate = -1f
     fpsTimestampCount = 0
-    assSyncFrameCount = 0
     firstFrameRendered = false
     currentVideoFormat = null
     loggedNativeDvSelectionKey = null
