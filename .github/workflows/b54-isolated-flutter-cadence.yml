@@ -1,0 +1,202 @@
+name: B54 isolated Flutter and cadence comparison
+on:
+  push:
+    branches: [reflite-b54-isolated-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flutter-regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: B54-aligned
+            ref: 089482848bdeeffe1be3284fe9077f1c17d9ecca
+          - label: refined-102
+            ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - run: flutter pub get --enforce-lockfile --no-example
+      - name: Check source and orphaned diagnostic calls
+        run: |
+          flutter analyze --no-pub --no-fatal-infos lib test
+          # Compare actual source, including baseline diagnostics.
+      - name: Run playback, progress, subtitle and pause regression tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p lab-reports
+          flutter test --machine test/screens/video_player test/media/media_display_criteria_test.dart test/media/playback_timeline_test.dart test/mpv test/services/display_mode_service_test.dart test/services/episode_navigation_service_test.dart test/services/playback_progress_tracker_test.dart test/services/playback_report_session_test.dart test/services/playback_subtitle_resolver_test.dart test/services/subtitle_preference_test.dart test/services/player_sync_offsets_test.dart test/services/track_manager_test.dart test/widgets/performance_overlay_active_test.dart test/widgets/performance_stats_service_test.dart test/widgets/paused_picture_dimmer_test.dart test/widgets/video_controls_test.dart test/widgets/track_sheet_test.dart | tee lab-reports/flutter.jsonl
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: reflite-flutter-regression-results-${{ matrix.label }}
+          path: lab-reports/
+  native-cadence:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: B54-aligned
+            ref: 089482848bdeeffe1be3284fe9077f1c17d9ecca
+          - label: refined-102
+            ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run actual JVM cadence and frame-rate selector code
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p lab-reports "$RUNNER_TEMP/reflite-junit"
+          D="$RUNNER_TEMP/reflite-junit"
+          if [[ -s /usr/share/java/junit4.jar && -s /usr/share/java/hamcrest-core.jar ]]; then
+            cp /usr/share/java/junit4.jar "$D/junit.jar"
+            cp /usr/share/java/hamcrest-core.jar "$D/hamcrest.jar"
+          else
+            fetch_jar() {
+              local path="$1" dest="$2" host
+              for host in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2 https://repo1.maven.org/maven2; do
+                if curl --fail --retry 2 -sSL "$host/$path" -o "$dest" && jar tf "$dest" >/dev/null; then return 0; fi
+              done
+              return 1
+            }
+            fetch_jar junit/junit/4.13.2/junit-4.13.2.jar "$D/junit.jar"
+            fetch_jar org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar "$D/hamcrest.jar"
+          fi
+          MAIN=android/app/src/main/kotlin/com/edde746/plezy
+          TEST=android/app/src/test/kotlin/com/edde746/plezy
+          # Use actual production JVM policy classes. Media3 contributes only a constant.
+          printf '%s\n' 'package androidx.media3.common' 'object C { const val TIME_UNSET: Long = -9223372036854775807L }' > "$D/C.kt"
+          src=("$D/C.kt")
+          classes=()
+          for p in shared/DisplayModeSelector mpv/PresentedFrameRate exoplayer/ResumeStallPolicy exoplayer/BufferingStallPolicy exoplayer/LoadControlPolicy exoplayer/SubtitleClock; do
+            if [[ ! -f "$MAIN/$p.kt" ]]; then
+              [[ "$p" == exoplayer/SubtitleClock ]] || exit 3
+              echo "Not in this revision: $p"; continue
+            fi
+            src+=("$MAIN/$p.kt" "$TEST/${p}Test.kt")
+            classes+=("com.edde746.plezy.${p//\//.}Test")
+          done
+          cat > "$D/Stress.kt" <<'KOTLIN'
+          package com.edde746.plezy.exoplayer
+          import androidx.media3.common.C
+          import com.edde746.plezy.shared.DisplayModeSelector as D
+          import org.junit.Assert.*
+          import org.junit.Test
+          class Stress {
+            @Test fun shieldModeTransitions() {
+              val hz = listOf(23.976025f,24.000002f,25f,29.97003f,30f,50f,59.94006f,60.000004f)
+              val modes = hz.mapIndexed { i,r -> D.ModeInfo(i+1,3840,2160,r) }
+              var checked = 0
+              for (height in listOf(720,1080,2160)) {
+                val width = height*16/9
+                for (start in modes) for ((source, expected) in listOf(
+                    24000f/1001f to hz[0],24f to hz[1],25f to hz[5],
+                    30000f/1001f to hz[6],30f to hz[7],50f to hz[5],
+                    60000f/1001f to hz[6],60f to hz[7])) {
+                  val result = D.findBestMode(source,start,modes,width,height,false)
+                  assertNotNull(result)
+                  assertEquals(expected,result!!.mode.refreshRate,0.002f)
+                  assertTrue(result.mode.height >= height)
+                  checked++
+                }
+              }
+              println("Display mode transitions checked: $checked")
+            }
+            @Test fun resumeAndBufferingAtLongSeekPositions() {
+              var checked = 0
+              for (fps in listOf(23.976f,24f,25f,29.97f,30f,50f,59.94f,60f)) {
+                val window=ResumeStallPolicy.checkWindowMs(fps,-1f,1f)
+                assertEquals(1000L,window)
+                for (position in listOf(0L,200L,1_200_000L,4_500_000L)) {
+                  assertEquals(ResumeStallPolicy.Verdict.HEALTHY,ResumeStallPolicy.evaluate(200,201,position,position+window,C.TIME_UNSET,window))
+                  assertEquals(ResumeStallPolicy.Verdict.STALLED,ResumeStallPolicy.evaluate(200,200,position,position+window,C.TIME_UNSET,window))
+                  // Characterization: a frozen playback clock is not recovered by this policy.
+                  assertEquals(ResumeStallPolicy.Verdict.RECHECK,ResumeStallPolicy.evaluate(200,200,position,position,C.TIME_UNSET,window))
+                  assertEquals(BufferingStallPolicy.Verdict.STARVED,BufferingStallPolicy.evaluate(60_000,position,position,position+100))
+                  assertEquals(BufferingStallPolicy.Verdict.WAITING,BufferingStallPolicy.evaluate(11_999,position,position,position+30_000))
+                  assertEquals(BufferingStallPolicy.Verdict.STALLED,BufferingStallPolicy.evaluate(12_000,position,position,position+30_000))
+                  checked+=6
+                }
+              }
+              println("Resume/buffering checks: $checked; frozen READY clock returns RECHECK")
+            }
+          }
+          KOTLIN
+          kotlinc "${src[@]}" "$D/Stress.kt" -cp "$D/junit.jar:$D/hamcrest.jar" -include-runtime -d "$D/tests.jar"
+          java -cp "$D/tests.jar:$D/junit.jar:$D/hamcrest.jar" org.junit.runner.JUnitCore "${classes[@]}" com.edde746.plezy.exoplayer.Stress | tee lab-reports/native-cadence.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: reflite-native-cadence-results-${{ matrix.label }}
+          path: lab-reports/
+
+  subtitle-alignment:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: B54-aligned
+            ref: 089482848bdeeffe1be3284fe9077f1c17d9ecca
+          - label: refined-102
+            ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Run deterministic offset, drift and rejection tests
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p lab-reports
+          (cd tools/subtitle_sync_lab && python3 -m unittest -v test_align.py) 2>&1 | tee lab-reports/subtitle-alignment.txt
+      - name: Measure Vosk baseline (known insufficient anchor yield)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v espeak >/dev/null || ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y espeak ffmpeg
+          fi
+          python3 -m venv "$RUNNER_TEMP/asr"
+          "$RUNNER_TEMP/asr/bin/pip" install 'vosk==0.3.45'
+          curl --fail --retry 2 -sSL https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$RUNNER_TEMP/asr-model.zip"
+          unzip -q "$RUNNER_TEMP/asr-model.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/asr/bin/python" tools/subtitle_sync_lab/speech_benchmark.py "$RUNNER_TEMP/vosk-model-small-en-us-0.15" | tee lab-reports/subtitle-speech.json
+      - name: Benchmark stronger unprompted Whisper recognition against identical ground truth
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/whisper"
+          "$RUNNER_TEMP/whisper/bin/pip" install 'faster-whisper==1.2.1'
+          "$RUNNER_TEMP/whisper/bin/python" tools/subtitle_sync_lab/speech_benchmark.py base.en --engine whisper | tee lab-reports/subtitle-whisper.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: subtitle-alignment-results
+          path: lab-reports/
