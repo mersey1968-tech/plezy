@@ -109,6 +109,7 @@ void main() {
     expect(shade, findsOneWidget);
     player.playing(true);
     await tester.pump();
+    await tester.pump();
     expect(shade, findsNothing);
     expect(info, findsNothing);
     await tester.pump(const Duration(minutes: 6));
@@ -125,6 +126,7 @@ void main() {
     await tester.pump();
     expect(info, findsOneWidget);
     player.complete();
+    await tester.pump();
     await tester.pump();
     expect(info, findsNothing);
     await tester.pump(const Duration(minutes: 6));

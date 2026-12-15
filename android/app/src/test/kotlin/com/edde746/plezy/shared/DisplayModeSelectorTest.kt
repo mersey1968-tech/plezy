@@ -373,4 +373,20 @@ class DisplayModeSelectorTest {
     assertNull(DisplayModeSelector.matchRefreshRate(60f, 0f))
     assertNull(DisplayModeSelector.matchRefreshRate(0f, 24f))
   }
+  // Precision first when the alternative is a guaranteed periodic cadence break.
+  @Test
+  fun fractionalFilmPrefersPreciseMultipleOverApproximateOwnRate() {
+    val nominal24 = ModeInfo(901, 3840, 2160, 24f)
+    val fractional48 = ModeInfo(902, 3840, 2160, 47.952f)
+    val choice = select(23.976f, current = nominal24, modes = listOf(nominal24, fractional48))
+    assertEquals("avoid one extra refresh roughly every 42 seconds", fractional48, choice?.mode)
+  }
+
+  @Test
+  fun fractionalFilmPrefersPreciseMultipleOverApproximateCurrentMultiple() {
+    val nominal120 = ModeInfo(903, 3840, 2160, 120f)
+    val fractional120 = ModeInfo(904, 3840, 2160, 119.88f)
+    val choice = select(23.976f, current = nominal120, modes = listOf(nominal120, fractional120))
+    assertEquals("avoid a periodic cadence break", fractional120, choice?.mode)
+  }
 }

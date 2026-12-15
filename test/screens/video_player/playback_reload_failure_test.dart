@@ -67,6 +67,12 @@ void main() {
     SettingsService.resetForTesting();
     DownloadStorageService.resetForTesting();
     await SettingsService.getInstance();
+    // These tests exercise a visible countdown, not the app's zero-second default.
+    await SettingsService.instance.write(SettingsService.playNextCountdown, 10);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('window_manager'),
+      (call) async => call.method == 'isAlwaysOnTop' ? false : null,
+    );
     tmpRoot = await Directory.systemTemp.createTemp('playback_reload_failure_test_');
     previousPathProvider = PathProviderPlatform.instance;
     PathProviderPlatform.instance = FakePathProvider(tmpRoot);
@@ -75,6 +81,9 @@ void main() {
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('window_manager'), null,
+    );
     await db.close();
     DownloadStorageService.resetForTesting();
     SettingsService.resetForTesting();
