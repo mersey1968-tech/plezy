@@ -382,6 +382,15 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
               ),
               // Watch Together overlays (isolated from video surface repaints)
               const VideoPlayerWatchTogetherOverlays(),
+              if (PlatformDetector.isTV() && player != null)
+                PausedPictureDimmer(
+                  key: ValueKey(_currentMetadata.globalKey),
+                  player: player!,
+                  hasFirstFrame: _firstFrame.uiReady,
+                  buffering: _isBuffering,
+                  exiting: _isExiting,
+                  enabled: !_episode.showPlayNextDialog && !_showStillWatchingPrompt && !_hasFatalPlaybackError,
+                ),
               // Black overlay during exit (no spinner - just covers transparency)
               VideoPlayerExitOverlay(isExiting: _isExiting),
             ],
