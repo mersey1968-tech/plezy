@@ -1,0 +1,65 @@
+name: Reflite B54 regression laboratory
+on:
+  push:
+    branches: [reflite-b54-regression-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flutter-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - run: flutter pub get --enforce-lockfile --no-example
+      - name: Check source and orphaned diagnostic calls
+        run: |
+          flutter analyze --no-pub --no-fatal-infos lib test
+          if git grep -n -E 'startPolling\(|stopPolling\(|_pollingTimer|_onFrameTimings' -- lib/widgets/video_controls/widgets/performance_overlay; then exit 1; fi
+      - name: Run playback, progress, subtitle and pause regression tests
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p lab-reports
+          flutter test --machine test/screens/video_player test/media/media_display_criteria_test.dart test/media/playback_timeline_test.dart test/mpv test/services/display_mode_service_test.dart test/services/episode_navigation_service_test.dart test/services/playback_progress_tracker_test.dart test/services/playback_report_session_test.dart test/services/playback_subtitle_resolver_test.dart test/services/subtitle_preference_test.dart test/widgets/performance_overlay_active_test.dart test/widgets/performance_stats_service_test.dart test/widgets/paused_picture_dimmer_test.dart test/widgets/video_controls_test.dart test/widgets/track_sheet_test.dart | tee lab-reports/flutter.jsonl
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: reflite-flutter-regression-results
+          path: lab-reports/
+  native-cadence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run actual JVM cadence and frame-rate selector code
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p lab-reports "$RUNNER_TEMP/reflite-junit"
+          D="$RUNNER_TEMP/reflite-junit"
+          curl --fail --retry 3 -sSL https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar -o "$D/junit.jar"
+          curl --fail --retry 3 -sSL https://repo.maven.apache.org/maven2/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar -o "$D/hamcrest.jar"
+          MAIN=android/app/src/main/kotlin/com/edde746/plezy
+          TEST=android/app/src/test/kotlin/com/edde746/plezy
+          kotlinc "$MAIN/shared/DisplayModeSelector.kt" "$MAIN/mpv/PresentedFrameRate.kt" "$TEST/shared/DisplayModeSelectorTest.kt" "$TEST/mpv/PresentedFrameRateTest.kt" -cp "$D/junit.jar:$D/hamcrest.jar" -include-runtime -d "$D/tests.jar"
+          java -cp "$D/tests.jar:$D/junit.jar:$D/hamcrest.jar" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.mpv.PresentedFrameRateTest | tee lab-reports/native-cadence.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: reflite-native-cadence-results
+          path: lab-reports/
