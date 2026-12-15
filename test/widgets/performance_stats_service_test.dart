@@ -71,7 +71,7 @@ Future<PerformanceStats> _firstStats(_PropertyPlayer player) async {
   final service = PerformanceStatsService(player);
   try {
     final first = service.statsStream.first;
-    service.startPolling();
+    await service.refreshOnce();
     return await first;
   } finally {
     service.dispose();
