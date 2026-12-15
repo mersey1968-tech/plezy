@@ -1,0 +1,174 @@
+name: B54 Media3 1.12 dependency comparison
+on:
+  push:
+    branches: [reflite-b54-media3-112-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    name: Android Media3 ${{ matrix.media3 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        media3: ['1.11.0', '1.12.0-rc01']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Check out exact installed Shining source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mersey1968-tech/LITEPLAYER
+          ref: ee34e2e963773ca3408dad198279365f968fd69b
+          path: shining-source
+          persist-credentials: false
+      - name: Locate Android SDK and install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          echo "$SDK" >> /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          for version in 27.2.12479018 28.2.13676358; do
+            if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+              continue
+            fi
+            for attempt in 1 2 3; do
+              rm -rf "$SDK/ndk/$version"
+              if "$SDKMANAGER" --install "ndk;$version" && test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+                break
+              fi
+              if test "$attempt" = 3; then exit 1; fi
+              rm -rf "$SDK/.temp"
+              sleep 5
+            done
+          done
+      - name: Reconstruct exact Shining renderer and stage Android sources
+        run: python3 scripts/stage_shining_renderer.py
+      - name: Set independent cinematic test application identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess
+          old = b'com.rc0.media'
+          new = b'com.rc0.cinema'
+          paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
+          for raw in paths:
+              if not raw: continue
+              p = pathlib.Path(raw.decode())
+              p.write_bytes(p.read_bytes().replace(old,new))
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite Cinema'))
+          assert 'applicationId = "com.rc0.cinema"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          assert 'com.rc0.media.' not in manifest.read_text()
+          PY
+      - name: Resolve pinned dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+      - name: Change exactly one dependency version
+        env:
+          MEDIA3: ${{ matrix.media3 }}
+        run: |
+          python3 - <<'PY'
+          import os,pathlib,subprocess
+          p=pathlib.Path('android/app/build.gradle.kts')
+          s=p.read_text()
+          old='val media3Version = "1.11.0"'
+          assert s.count(old)==1
+          new=s.replace(old,'val media3Version = "'+os.environ['MEDIA3']+'"')
+          p.write_text(new)
+          print('Only playback dependency change:',old,'->','val media3Version = "'+os.environ['MEDIA3']+'"')
+          PY
+          grep 'val media3Version' android/app/build.gradle.kts
+      - name: Configure Android
+        run: printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_ROOT" "$ANDROID_HOME" > android/local.properties
+      - name: Confirm dependency resolution
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew :app:dependencyInsight --dependency androidx.media3:media3-exoplayer --configuration debugRuntimeClasspath --console=plain | tee "$RUNNER_TEMP/media3-resolution.txt"
+          grep -F "androidx.media3:media3-exoplayer:${{ matrix.media3 }}" "$RUNNER_TEMP/media3-resolution.txt"
+      - name: Compile real Android player and run all Android JVM tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest :saf_util:testDebugUnitTest :libass:testDebugUnitTest -x :app:compileFlutterBuildDebug --continue --console=plain -Ptarget-platform=android-arm64
+      - name: Summarize Android test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          counts=[0,0,0,0]
+          for p in pathlib.Path('.').rglob('TEST-*.xml'):
+            if 'test-results' not in str(p):continue
+            x=ET.parse(p).getroot()
+            for i,k in enumerate(('tests','failures','errors','skipped')):counts[i]+=int(x.get(k,0))
+            print(p.name, x.get('tests'), 'failures',x.get('failures'),'errors',x.get('errors'))
+          print('ANDROID TEST TOTAL tests/failures/errors/skipped:',*counts)
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: Android-Media3-${{ matrix.media3 }}-test-results
+          path: |
+            android/**/build/test-results/**/*.xml
+            build/**/test-results/**/*.xml
+            ${{ runner.temp }}/media3-resolution.txt
+          if-no-files-found: warn
+  flutter:
+    name: Flutter playback regression (unchanged B54)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - run: flutter pub get --enforce-lockfile --no-example
+      - name: Run Flutter playback tests
+        run: |
+          set -o pipefail
+          mkdir -p lab-reports
+          flutter test --machine test/screens/video_player test/media/media_display_criteria_test.dart test/media/playback_timeline_test.dart test/mpv test/services/display_mode_service_test.dart test/services/episode_navigation_service_test.dart test/services/playback_progress_tracker_test.dart test/services/playback_report_session_test.dart test/services/playback_subtitle_resolver_test.dart test/services/subtitle_preference_test.dart test/services/player_sync_offsets_test.dart test/widgets/performance_overlay_active_test.dart test/widgets/performance_stats_service_test.dart test/widgets/paused_picture_dimmer_test.dart test/widgets/video_controls_test.dart test/widgets/track_sheet_test.dart > lab-reports/flutter.jsonl
+      - name: Summarize Flutter results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import collections,json,pathlib
+          f=pathlib.Path('lab-reports/flutter.jsonl')
+          if not f.exists(): raise SystemExit('No test report')
+          results=collections.Counter()
+          names={}
+          for line in f.open():
+            try:e=json.loads(line)
+            except ValueError:continue
+            if e.get('type')=='testStart':names[e['test']['id']]=e['test']['name']
+            if e.get('type')=='testDone' and not e.get('hidden'):
+              results[e['result']]+=1
+              if e['result']!='success':print(e['result'],names.get(e['testID']))
+          print('FLUTTER TEST TOTAL',dict(results))
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: Flutter-B54-results
+          path: lab-reports/
