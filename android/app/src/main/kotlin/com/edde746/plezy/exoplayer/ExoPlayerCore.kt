@@ -361,6 +361,82 @@ class ExoPlayerCore(private val activity: Activity) :
 
   @Volatile private var fpsTimestampCount = 0
 
+  // Measurement only. Single MediaCodec callback writer; immutable published
+  // snapshots for the UI/log thread. No sleeps, allocations or logging per frame.
+  private class FilmCadenceTrace {
+    private var previousPtsUs = Long.MIN_VALUE
+    private var previousReleaseNs = Long.MIN_VALUE
+    private var count = 0L
+    private var ptsSumUs = 0L
+    private var releaseSumNs = 0L
+    private var ptsMinUs = Long.MAX_VALUE
+    private var ptsMaxUs = 0L
+    private var releaseMinNs = Long.MAX_VALUE
+    private var releaseMaxNs = 0L
+    private var ptsOutliers = 0L
+    private var releaseOutliers = 0L
+    private var discontinuities = 0L
+    @Volatile var report = "No frame metadata samples (tunneled or not started)"
+      private set
+
+    fun sample(ptsUs: Long, releaseNs: Long) {
+      val lastPts = previousPtsUs
+      val lastRelease = previousReleaseNs
+      previousPtsUs = ptsUs
+      previousReleaseNs = releaseNs
+      if (lastPts == Long.MIN_VALUE || lastRelease == Long.MIN_VALUE) return
+      val p = ptsUs - lastPts
+      val r = releaseNs - lastRelease
+      // Seek, pause or decoder replacement: do not turn a discontinuity into
+      // a false cadence error. Large gaps are counted separately.
+      if (p <= 0L || p > 250000L || r <= 0L || r > 250000000L) {
+        discontinuities++
+        return
+      }
+      count++
+      ptsSumUs += p
+      releaseSumNs += r
+      ptsMinUs = minOf(ptsMinUs, p)
+      ptsMaxUs = maxOf(ptsMaxUs, p)
+      releaseMinNs = minOf(releaseMinNs, r)
+      releaseMaxNs = maxOf(releaseMaxNs, r)
+      if (kotlin.math.abs(p - 41708L) > 5000L) ptsOutliers++
+      if (kotlin.math.abs(r - 41708333L) > 5000000L) releaseOutliers++
+      if (count == 24L || count % 120L == 0L) {
+        report = "intervals=$count PTS us mean=${ptsSumUs.toDouble()/count} min=$ptsMinUs max=$ptsMaxUs" +
+          " outliers=$ptsOutliers; scheduled release ns mean=${releaseSumNs.toDouble()/count}" +
+          " min=$releaseMinNs max=$releaseMaxNs outliers=$releaseOutliers; discontinuities=$discontinuities"
+      }
+    }
+  }
+  @Volatile private var filmCadenceTrace = FilmCadenceTrace()
+  private var lastFilmCadenceReportMs = 0L
+
+  private fun resetFilmCadenceTrace() {
+    filmCadenceTrace = FilmCadenceTrace()
+    lastFilmCadenceReportMs = 0L
+  }
+
+  private fun reportFilmCadence(player: ExoPlayer) {
+    if (!player.isPlaying) return
+    val fps = player.videoFormat?.frameRate?.takeIf { it > 1f && it.isFinite() }
+      ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
+      ?: detectedFrameRate
+    if (fps !in 23.9f..24.05f) return
+    val now = android.os.SystemClock.uptimeMillis()
+    if (lastFilmCadenceReportMs == 0L) {
+      lastFilmCadenceReportMs = now
+      return
+    }
+    if (now - lastFilmCadenceReportMs < 30000L) return
+    lastFilmCadenceReportMs = now
+    val mode = activity.window.decorView.display?.mode
+    emitLog("info", "film-cadence", "source=$fps mode=${mode?.modeId}@${mode?.refreshRate}Hz " +
+      "path=$shiningStatus rendered=${player.videoDecoderCounters?.renderedOutputBufferCount} " +
+      "dropped=${player.videoDecoderCounters?.droppedBufferCount}; ${filmCadenceTrace.report}")
+    shiningView?.let { emitLog("info", "film-cadence-gpu", it.filmPresentationReport() + "\n" + it.diagnosticReport()) }
+  }
+
   // Audio focus
   private var audioFocusManager: AudioFocusManager? = null
 
@@ -620,6 +696,7 @@ class ExoPlayerCore(private val activity: Activity) :
     old.onPause()
     (old.parent as? ViewGroup)?.removeView(old)
     shiningStatus = if (shiningFailed) "Native fallback" else "Native"
+    resetFilmCadenceTrace()
   }
 
   private fun failShining(reason: String) {
@@ -705,6 +782,7 @@ class ExoPlayerCore(private val activity: Activity) :
             gpu.holder.surface.setFrameRate(fps, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
           }
           shiningStatus = "Shining active"
+          resetFilmCadenceTrace()
         } catch (e: Exception) { failShining(e.message ?: "Surface switch failed") }
       }
       gpu.setZOrderMediaOverlay(false)
@@ -1045,7 +1123,11 @@ class ExoPlayerCore(private val activity: Activity) :
 
       exoPlayer!!.addListener(this)
       exoPlayer!!.addAnalyticsListener(decoderHangListener)
-      exoPlayer!!.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
+      exoPlayer!!.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, format, _ ->
+        val filmFps = format.frameRate.takeIf { it > 1f && it.isFinite() }
+          ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
+          ?: detectedFrameRate
+        if (filmFps in 23.9f..24.05f) filmCadenceTrace.sample(presentationTimeUs, releaseTimeNs)
         // ASS bypasses Media3's text renderer, so apply sub-delay before libass renders.
         // Also render the subtitle one video-frame earlier than the picture: the
         // hardware codec→display path lags a GL overlay pinned to the same release
@@ -1159,6 +1241,7 @@ class ExoPlayerCore(private val activity: Activity) :
           updateVideoDecoderRecoveryHealth(currentPosition, player.isPlaying)
           updateRenderedFrameProgress(player)
           maybeAttachShining(player)
+          reportFilmCadence(player)
 
           // Emit position changes (every 250ms update). A media generation that
           // already reported its terminal event keeps the position it ended on:
@@ -3625,6 +3708,7 @@ class ExoPlayerCore(private val activity: Activity) :
     }
     shiningFailed = false
 
+    resetFilmCadenceTrace()
     // Reset FPS detection for new content
     detectedFrameRate = -1f
     this.contentFrameRate = contentFrameRate
@@ -4031,6 +4115,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // from open/reload recovery re-seek back over an early seek near zero once
     // ExoPlayer reports STATE_READY.
     pendingStartPositionMs = 0L
+    resetFilmCadenceTrace()
     shiningView?.resetDisplayTiming()
     player.seekTo(clampedPositionMs)
     lastPosition = clampedPositionMs
@@ -4399,6 +4484,8 @@ class ExoPlayerCore(private val activity: Activity) :
       "shiningStatus" to shiningStatus,
       "shiningProfile" to shiningProfile,
       "shiningConfirmation" to ShiningPresentation.confirmation,
+      "filmCadenceTrace" to filmCadenceTrace.report,
+      "filmCadenceGpu" to shiningView?.filmPresentationReport(),
       "videoCodec" to videoFormat?.codecs,
       "videoMimeType" to videoFormat?.sampleMimeType,
       "videoWidth" to videoFormat?.width,

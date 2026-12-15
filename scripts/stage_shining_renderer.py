@@ -98,6 +98,58 @@ assert count >= 1 and 'Toast.makeText' not in s, count
 print("Renderer diagnostic toasts redirected:", count, flush=True)
 p.write_text(s)
 
+# Source-only film cadence probe. Retain existing EGL scheduling and shader
+# code unchanged; report measured EGL display-present intervals at ns precision.
+s = p.read_text()
+old = "private var lastPresented = 0L"
+assert s.count(old) == 1
+s = s.replace(old, old + """
+    private var filmPresentSamples = 0L
+    private var filmPresentSumNs = 0L
+    private var filmPresentMinNs = Long.MAX_VALUE
+    private var filmPresentMaxNs = 0L
+    private var filmPresentOutliers = 0L
+    private var filmPresentDiscontinuities = 0L
+    @Volatile private var filmPresentSummary = "No valid EGL present timestamps"
+    fun filmPresentationReport() = filmPresentSummary
+    private fun recordFilmPresentInterval(dt: Long) {
+        // EGL buffer presentations, not necessarily unique decoded frames.
+        if (dt <= 0L || dt > 250000000L) {
+            filmPresentDiscontinuities++
+            return
+        }
+        filmPresentSamples++
+        filmPresentSumNs += dt
+        filmPresentMinNs = minOf(filmPresentMinNs, dt)
+        filmPresentMaxNs = maxOf(filmPresentMaxNs, dt)
+        if (kotlin.math.abs(dt-41708333L)>5000000L) filmPresentOutliers++
+        if (filmPresentSamples == 24L || filmPresentSamples % 120L == 0L) {
+            filmPresentSummary = "EGL presents=$filmPresentSamples mean ns=${filmPresentSumNs.toDouble()/filmPresentSamples}" +
+                " min=$filmPresentMinNs max=$filmPresentMaxNs outliers=$filmPresentOutliers discontinuities=$filmPresentDiscontinuities"
+        }
+    }
+    private fun resetFilmPresentationReport() {
+        filmPresentSamples=0L; filmPresentSumNs=0L
+        filmPresentMinNs=Long.MAX_VALUE; filmPresentMaxNs=0L
+        filmPresentOutliers=0L; filmPresentDiscontinuities=0L
+        filmPresentSummary="No valid EGL present timestamps"
+    }
+""", 1)
+old = "val dt = t-lastPresented"
+assert s.count(old) == 1
+s = s.replace(old, old + "\n                    recordFilmPresentInterval(dt)", 1)
+old = "            temporal720?.invalidate()"
+assert s.count(old) >= 1
+# Reset the extra diagnostic counters (not the renderer timing state) on
+# confirmed compatible-item handoff, on the thread that owns the counters.
+anchor = """    fun resetForNewMedia() {
+        resetDisplayTiming()
+        queueEvent {
+"""
+assert s.count(anchor) == 1
+s = s.replace(anchor, anchor + "            resetFilmPresentationReport()\n", 1)
+p.write_text(s)
+
 for name in ("reflite", "bbc-luts"):
     shutil.copytree(proj / "assets" / name, dst / "assets" / name, dirs_exist_ok=True)
 jni = dst / "jniLibs/arm64-v8a"
