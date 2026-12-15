@@ -100,7 +100,9 @@ object DisplayModeSelector {
   }
 
   /**
-   * Ranks rate matches: an exact rate first, the nearer one when two are
+   * Ranks precise cadence matches ahead of approximate matches to avoid
+   * predictable periodic repeats or drops. Within each precision class,
+   * an exact rate first, the nearer one when two are
    * within tolerance; among integer multiples the mode already active, then
    * the largest multiple, then the smaller multiplication error.
    *
@@ -110,9 +112,8 @@ object DisplayModeSelector {
    * frame drop every ~17 s. The nearer rate wins; the active mode only
    * settles an equal error.
    *
-   * A clean multiple the display is already in is never traded for another
-   * one, whatever its error: the switch would renegotiate the panel for the
-   * same cadence. Between multiples, higher is better. A 120 Hz panel drives
+   * Within a precision class, a clean multiple the display is already in
+   * is not traded for another one: this avoids unnecessary renegotiation. Between multiples, higher is better. A 120 Hz panel drives
    * itself at 120; a 48 Hz mode on it is 2.5 panel refreshes per input frame,
    * a permanent 2:3 (#2255), where 120 Hz is a whole 5:5, and the fractional
    * drift's occasional repeated vsync costs 1/120 s instead of 1/48 s. Smaller
@@ -126,7 +127,8 @@ object DisplayModeSelector {
    */
   private fun rateRanking(fps: Float, currentMode: ModeInfo): Comparator<Candidate> {
     if (fps >= HALF_RATE_MIN_FPS && fps <= HALF_RATE_MAX_FPS) return halfRateRanking(currentMode)
-    return compareBy<Candidate> { it.match.priority }
+    return compareBy<Candidate> { it.match.error / it.match.multiple >= PRECISE_RATE_ERROR }
+      .thenBy { it.match.priority }
       .thenBy { it.match.priority != 0 && it.mode.modeId != currentMode.modeId }
       .thenByDescending { it.match.multiple }
       .thenBy { it.match.error }
