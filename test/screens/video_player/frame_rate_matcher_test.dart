@@ -78,4 +78,15 @@ void main() {
     expect(matcher.displayNegotiation, isNull);
     matcher.dispose();
   });
+  test('media generation invalidates late detection and completion from a previous item', () {
+    final matcher = FrameRateMatcher();
+    final first = matcher.generation;
+    matcher.applied = true;
+    matcher.resetForNewItem();
+    expect(matcher.generation, isNot(first));
+    expect(matcher.applied, isFalse);
+    final second = matcher.generation;
+    matcher.dispose();
+    expect(matcher.generation, isNot(second));
+  });
 }

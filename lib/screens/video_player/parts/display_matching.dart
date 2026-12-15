@@ -136,23 +136,22 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
   /// [_FrameRateStartupPlan.needsFirstFrameSwitch] instead, which marks the
   /// item applied before open so this stays a no-op for it.
   Future<void> _applyFrameRateMatching() async {
-    if (player == null || !Platform.isAndroid) return;
-    if (_frameRate.applied) return;
+    final currentPlayer = player;
+    if (currentPlayer == null || !Platform.isAndroid || _frameRate.applied) return;
+    final generation = _frameRate.generation;
+    bool isCurrent() => mounted && player == currentPlayer && _frameRate.generation == generation;
 
     try {
       final settingsService = await SettingsService.getInstance();
-      final output = await PlayerOutputFormat.read(player!);
-      if (!mounted || player == null) return;
+      if (!isCurrent() || _frameRate.applied) return;
+      final output = await PlayerOutputFormat.read(currentPlayer);
+      if (!isCurrent() || _frameRate.applied) return;
 
       if (settingsService.read(SettingsService.matchContentFrameRate) && !output.hasFrameRate) {
-        // ExoPlayer detects FPS from frame timestamps after ~8 rendered frames.
-        // STATE_READY fires before frames render, so retry until detection
-        // completes — also with resolution matching on, so one switch can
-        // serve both rather than committing a resolution-only mode early.
-        if (player!.detectsFpsAfterRender && _frameRate.retries < 10) {
+        if (currentPlayer.detectsFpsAfterRender && _frameRate.retries < 10) {
           _frameRate.retries++;
           Future.delayed(const Duration(milliseconds: 500), () {
-            if (mounted && player != null) _applyFrameRateMatching();
+            if (isCurrent() && !_frameRate.applied) unawaited(_applyFrameRateMatching());
           });
           return;
         }
@@ -161,24 +160,23 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       final target = _displayTargetFor(settingsService, output);
       if (target == null) return;
 
-      // Pause so the playback clock doesn't advance while the TV renegotiates
-      // HDMI. The native setVideoFrameRate call awaits the real display
-      // change event (+ settle + user delay) before returning, and then we
-      // resume.
-      final currentPlayer = player!;
+      // Claim this negotiation before any asynchronous pause. A second READY
+      // or first-frame event must not launch a competing HDMI request.
+      _frameRate.applied = true;
       try {
         await currentPlayer.pause();
-      } catch (e) {
-        appLogger.w('Failed to pause before display mode switch', error: e);
-      }
-      await _switchDisplayToTarget(
-        currentPlayer: currentPlayer,
-        settingsService: settingsService,
-        target: target,
-        reason: 'post-first-frame display switch',
-      );
-      if (mounted && player == currentPlayer) {
-        await _playWithPlaybackIntent(currentPlayer);
+        if (!isCurrent()) return;
+        await _switchDisplayToTarget(
+          currentPlayer: currentPlayer,
+          settingsService: settingsService,
+          target: target,
+          reason: 'post-first-frame display switch',
+        );
+      } finally {
+        // Do not resume a replacement episode or override an explicit pause.
+        if (isCurrent() && _playbackIntentShouldPlay) {
+          await _playWithPlaybackIntent(currentPlayer);
+        }
       }
     } catch (e) {
       appLogger.w('Failed to apply frame rate matching', error: e);

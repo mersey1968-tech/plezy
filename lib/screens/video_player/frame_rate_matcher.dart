@@ -14,6 +14,11 @@ class FrameRateMatcher {
   /// only after ~8 rendered frames).
   int retries = 0;
 
+  // A player instance can survive episode swaps. Its identity alone cannot
+  // distinguish delayed detection work from the previous media item.
+  int _generation = 0;
+  int get generation => _generation;
+
   /// Whether a display switch was already applied for the current item —
   /// the post-first-frame path bails instead of switching twice.
   bool applied = false;
@@ -74,6 +79,7 @@ class FrameRateMatcher {
 
   /// Reset the per-item negotiation state before opening new media.
   void resetForNewItem() {
+    _generation++;
     retries = 0;
     applied = false;
     _abandonDisplayNegotiation();
@@ -81,6 +87,7 @@ class FrameRateMatcher {
 
   /// Cancel any active suppression window when the owning screen is disposed.
   void dispose() {
+    _generation++;
     _mediaPauseSuppressionTimer?.cancel();
     _mediaPauseSuppressionTimer = null;
     _abandonDisplayNegotiation();
