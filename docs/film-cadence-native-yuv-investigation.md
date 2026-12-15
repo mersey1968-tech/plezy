@@ -14,13 +14,29 @@ Its successful 25 fps result cannot be assumed for 23.976 fps material.
   For 24000/1001 fps the expected interval is 41,708.333 microseconds.
   For 24.000 fps it is 41,666.667 microseconds; measure the mean rather
   than rounding the two rates to the same integer.
+  Also instrument the following independent source rates (diagnostic reference
+  only, not used in display or frame scheduling):
+  
+  | Source fps | Frame period (ms) | Clean 1:1/2:2 display target |
+  | --- | ---: | --- |
+  | 25 | 40.000000 | 50 Hz |
+  | 29.97002997 (30000/1001) | 33.366667 | 59.94 Hz |
+  | 30.000 | 33.333333 | 60 Hz |
+  | 50 | 20.000000 | 50 Hz |
+  | 59.94005994 (60000/1001) | 16.683333 | 59.94 Hz |
+  | 60.000 | 16.666667 | 60 Hz |
+  
+  Keep fractional and integer families distinct; running 29.97/30 at the
+  wrong 59.94/60 family can add periodic frame irregularities. Reset diagnostic
+  counters when the reference period changes. The 25/50 path is a control
+  and must retain its verified behavior.
 - Read confirmed display mode and actual Hz, decoder output/drop counts.
 - For the Shining GPU path, use the existing EGL frame-timestamp extension
   and native timing probe. Report actual presentation interval mean/min/max
   in nanoseconds and outliers. The report covers EGL buffer presentations
   (which may include duplicate frames), not necessarily unique decoded frames.
-- Compare 120 seconds of one 23.976 source with Shining off/on, identical
-  output mode. Playback-only logs appear at 30-second intervals, no per-frame
+- Compare 120 seconds per rate (23.976, 24, 29.97, 30, 59.94, and 60; 25/50
+  as controls) with Shining off/on where eligible, identical output mode. Playback-only logs appear at 30-second intervals, no per-frame
   log or extra on-screen overlay. Report statistics also via getStats().
 - The native direct/tunneled path may not send per-frame metadata callbacks.
   Absent callbacks must be recorded as unavailable, not evidence of smooth

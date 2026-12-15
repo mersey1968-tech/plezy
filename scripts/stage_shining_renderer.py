@@ -104,6 +104,11 @@ s = p.read_text()
 old = "private var lastPresented = 0L"
 assert s.count(old) == 1
 s = s.replace(old, old + """
+    @Volatile private var filmPresentReferenceNs = 0L
+    private var filmPresentSeenReferenceNs = 0L
+    fun configureFilmPresentationProbe(referenceNs: Long) {
+        filmPresentReferenceNs = referenceNs
+    }
     private var filmPresentSamples = 0L
     private var filmPresentSumNs = 0L
     private var filmPresentMinNs = Long.MAX_VALUE
@@ -113,6 +118,13 @@ s = s.replace(old, old + """
     @Volatile private var filmPresentSummary = "No valid EGL present timestamps"
     fun filmPresentationReport() = filmPresentSummary
     private fun recordFilmPresentInterval(dt: Long) {
+        val referenceNs = filmPresentReferenceNs
+        if (referenceNs != filmPresentSeenReferenceNs) {
+            filmPresentSeenReferenceNs = referenceNs
+            resetFilmPresentationReport()
+            return
+        }
+        if (referenceNs <= 0L) return
         // EGL buffer presentations, not necessarily unique decoded frames.
         if (dt <= 0L || dt > 250000000L) {
             filmPresentDiscontinuities++
@@ -122,9 +134,10 @@ s = s.replace(old, old + """
         filmPresentSumNs += dt
         filmPresentMinNs = minOf(filmPresentMinNs, dt)
         filmPresentMaxNs = maxOf(filmPresentMaxNs, dt)
-        if (kotlin.math.abs(dt-41708333L)>5000000L) filmPresentOutliers++
+        val toleranceNs = (referenceNs * 12L / 100L).coerceAtLeast(2_000_000L)
+        if (kotlin.math.abs(dt-referenceNs)>toleranceNs) filmPresentOutliers++
         if (filmPresentSamples == 24L || filmPresentSamples % 120L == 0L) {
-            filmPresentSummary = "EGL presents=$filmPresentSamples mean ns=${filmPresentSumNs.toDouble()/filmPresentSamples}" +
+            filmPresentSummary = "reference ns=$referenceNs EGL presents=$filmPresentSamples mean ns=${filmPresentSumNs.toDouble()/filmPresentSamples}" +
                 " min=$filmPresentMinNs max=$filmPresentMaxNs outliers=$filmPresentOutliers discontinuities=$filmPresentDiscontinuities"
         }
     }

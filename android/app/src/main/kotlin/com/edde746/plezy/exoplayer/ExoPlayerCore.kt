@@ -363,7 +363,18 @@ class ExoPlayerCore(private val activity: Activity) :
 
   // Measurement only. Single MediaCodec callback writer; immutable published
   // snapshots for the UI/log thread. No sleeps, allocations or logging per frame.
+  // Diagnostic reference intervals only: never used in AFR or scheduling.
+  private fun diagnosticCadencePeriodNs(fps: Float): Long = when {
+    fps in 23.9f..24.05f -> if (fps < 23.988f) 41_708_333L else 41_666_667L
+    fps in 24.9f..25.1f -> 40_000_000L
+    fps in 29.9f..30.1f -> if (fps < 29.985f) 33_366_667L else 33_333_333L
+    fps in 49.9f..50.1f -> 20_000_000L
+    fps in 59.8f..60.15f -> if (fps < 59.97f) 16_683_333L else 16_666_667L
+    else -> 0L
+  }
+
   private class FilmCadenceTrace {
+    private var expectedNs = 0L
     private var previousPtsUs = Long.MIN_VALUE
     private var previousReleaseNs = Long.MIN_VALUE
     private var count = 0L
@@ -379,7 +390,24 @@ class ExoPlayerCore(private val activity: Activity) :
     @Volatile var report = "No frame metadata samples (tunneled or not started)"
       private set
 
-    fun sample(ptsUs: Long, releaseNs: Long) {
+    fun sample(ptsUs: Long, releaseNs: Long, referenceNs: Long) {
+      if (referenceNs <= 0L) return
+      if (referenceNs != expectedNs) {
+        expectedNs = referenceNs
+        previousPtsUs = Long.MIN_VALUE
+        previousReleaseNs = Long.MIN_VALUE
+        count = 0L
+        ptsSumUs = 0L
+        releaseSumNs = 0L
+        ptsMinUs = Long.MAX_VALUE
+        ptsMaxUs = 0L
+        releaseMinNs = Long.MAX_VALUE
+        releaseMaxNs = 0L
+        ptsOutliers = 0L
+        releaseOutliers = 0L
+        discontinuities = 0L
+        report = "Waiting for intervals; reference ns=$expectedNs"
+      }
       val lastPts = previousPtsUs
       val lastRelease = previousReleaseNs
       previousPtsUs = ptsUs
@@ -400,10 +428,11 @@ class ExoPlayerCore(private val activity: Activity) :
       ptsMaxUs = maxOf(ptsMaxUs, p)
       releaseMinNs = minOf(releaseMinNs, r)
       releaseMaxNs = maxOf(releaseMaxNs, r)
-      if (kotlin.math.abs(p - 41708L) > 5000L) ptsOutliers++
-      if (kotlin.math.abs(r - 41708333L) > 5000000L) releaseOutliers++
+      val toleranceNs = (expectedNs * 12L / 100L).coerceAtLeast(2_000_000L)
+      if (kotlin.math.abs(p * 1000L - expectedNs) > toleranceNs) ptsOutliers++
+      if (kotlin.math.abs(r - expectedNs) > toleranceNs) releaseOutliers++
       if (count == 24L || count % 120L == 0L) {
-        report = "intervals=$count PTS us mean=${ptsSumUs.toDouble()/count} min=$ptsMinUs max=$ptsMaxUs" +
+        report = "reference ns=$expectedNs intervals=$count PTS us mean=${ptsSumUs.toDouble()/count} min=$ptsMinUs max=$ptsMaxUs" +
           " outliers=$ptsOutliers; scheduled release ns mean=${releaseSumNs.toDouble()/count}" +
           " min=$releaseMinNs max=$releaseMaxNs outliers=$releaseOutliers; discontinuities=$discontinuities"
       }
@@ -422,7 +451,9 @@ class ExoPlayerCore(private val activity: Activity) :
     val fps = player.videoFormat?.frameRate?.takeIf { it > 1f && it.isFinite() }
       ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
       ?: detectedFrameRate
-    if (fps !in 23.9f..24.05f) return
+    val periodNs = diagnosticCadencePeriodNs(fps)
+    if (periodNs == 0L) return
+    shiningView?.configureFilmPresentationProbe(periodNs)
     val now = android.os.SystemClock.uptimeMillis()
     if (lastFilmCadenceReportMs == 0L) {
       lastFilmCadenceReportMs = now
@@ -766,6 +797,7 @@ class ExoPlayerCore(private val activity: Activity) :
       shiningSurfaceHdr = shiningHdr
       shiningSurfaceFps = fps
       gpu.setSourceSize(f.width, f.height)
+      gpu.configureFilmPresentationProbe(diagnosticCadencePeriodNs(fps))
       gpu.onFailure = { reason ->
         if (shiningView === gpu && epoch == shiningEpoch) { failShining(reason) }
       }
@@ -1127,7 +1159,8 @@ class ExoPlayerCore(private val activity: Activity) :
         val filmFps = format.frameRate.takeIf { it > 1f && it.isFinite() }
           ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
           ?: detectedFrameRate
-        if (filmFps in 23.9f..24.05f) filmCadenceTrace.sample(presentationTimeUs, releaseTimeNs)
+        val referenceNs = diagnosticCadencePeriodNs(filmFps)
+        if (referenceNs != 0L) filmCadenceTrace.sample(presentationTimeUs, releaseTimeNs, referenceNs)
         // ASS bypasses Media3's text renderer, so apply sub-delay before libass renders.
         // Also render the subtitle one video-frame earlier than the picture: the
         // hardware codec→display path lags a GL overlay pinned to the same release
@@ -3699,6 +3732,7 @@ class ExoPlayerCore(private val activity: Activity) :
       ShiningPresentation.bbc = shiningProfile == 3
       ShiningPresentation.specular = shiningProfile == 4
       ShiningPresentation.requestedEpoch++
+      shiningView?.configureFilmPresentationProbe(diagnosticCadencePeriodNs(contentFrameRate))
       shiningView?.resetForNewMedia()
     } else {
       detachShining()
