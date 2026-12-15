@@ -389,6 +389,7 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
                   hasFirstFrame: _firstFrame.uiReady,
                   buffering: _isBuffering,
                   exiting: _isExiting,
+                  isTranscoding: widget.isLive || _isOfflinePlayback ? null : _isTranscoding,
                   enabled: !_episode.showPlayNextDialog && !_showStillWatchingPrompt && !_hasFatalPlaybackError,
                 ),
               // Black overlay during exit (no spinner - just covers transparency)

@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../mpv/mpv.dart';
 import '../../../services/pip_service.dart';
+import '../../../widgets/video_controls/widgets/performance_overlay/performance_overlay.dart';
 
 /// Dim a stationary paused picture without changing display/HDR settings,
 /// touching the decoder or waking the playback clock.
@@ -16,13 +18,15 @@ class PausedPictureDimmer extends StatefulWidget {
     required this.buffering,
     required this.exiting,
     required this.enabled,
+    this.isTranscoding,
   });
 
   final Player player;
-  final ValueNotifier<bool> hasFirstFrame;
-  final ValueNotifier<bool> buffering;
-  final ValueNotifier<bool> exiting;
+  final ValueListenable<bool> hasFirstFrame;
+  final ValueListenable<bool> buffering;
+  final ValueListenable<bool> exiting;
   final bool enabled;
+  final bool? isTranscoding;
 
   @override
   State<PausedPictureDimmer> createState() => _PausedPictureDimmerState();
@@ -32,6 +36,8 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
   static const _delay = Duration(minutes: 5);
   Timer? _timer;
   StreamSubscription<bool>? _playingSubscription;
+  StreamSubscription<bool>? _completedSubscription;
+  bool _showInfo = false;
   bool _dimmed = false;
   bool _foreground = true;
   final _pip = PipService().isPipActive;
@@ -43,7 +49,7 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
       !widget.buffering.value &&
       !widget.exiting.value &&
       !_pip.value &&
-      !widget.player.state.playing;
+      !widget.player.state.playing && !widget.player.state.completed;
 
   @override
   void initState() {
@@ -62,6 +68,7 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
     widget.buffering.addListener(_sync);
     widget.exiting.addListener(_sync);
     _playingSubscription = widget.player.streams.playing.listen((_) => _sync());
+    _completedSubscription = widget.player.streams.completed.listen((_) => _sync());
   }
 
   void _detach(PausedPictureDimmer target) {
@@ -70,6 +77,8 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
     target.exiting.removeListener(_sync);
     unawaited(_playingSubscription?.cancel());
     _playingSubscription = null;
+    unawaited(_completedSubscription?.cancel());
+    _completedSubscription = null;
   }
 
   @override
@@ -111,7 +120,9 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
 
   void _sync() {
     if (!mounted) return;
-    if (!_eligible) {
+    final eligible = _eligible;
+    if (_showInfo != eligible) setState(() => _showInfo = eligible);
+    if (!eligible) {
       _timer?.cancel();
       _timer = null;
       _setDimmed(false);
@@ -135,9 +146,32 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
   }
 
   @override
-  Widget build(BuildContext context) => _dimmed
-      ? const Positioned.fill(
-          child: IgnorePointer(child: ColoredBox(color: Color(0xCC000000))),
-        )
-      : const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    if (!_showInfo && !_dimmed) return const SizedBox.shrink();
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Stack(
+          children: [
+            if (_showInfo)
+              Positioned(
+                top: 96, left: 24, right: 24, bottom: 130,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: RepaintBoundary(
+                    child: PlayerPerformanceOverlay(
+                      player: widget.player,
+                      active: true,
+                      snapshotOnly: true,
+                      isTranscoding: widget.isTranscoding,
+                    ),
+                  ),
+                ),
+              ),
+            if (_dimmed)
+              const Positioned.fill(child: ColoredBox(color: Color(0xCC000000))),
+          ],
+        ),
+      ),
+    );
+  }
 }

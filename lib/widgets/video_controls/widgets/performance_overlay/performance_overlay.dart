@@ -21,12 +21,13 @@ class PlayerPerformanceOverlay extends StatefulWidget {
   /// 500 ms stats poll kept issuing ~37 blocking native property reads per
   /// tick behind a fully transparent widget.
   final bool active;
+  final bool snapshotOnly;
 
   /// Whether the server is transcoding this stream, or null when the stream
   /// has no server play method (live TV, offline playback).
   final bool? isTranscoding;
 
-  const PlayerPerformanceOverlay({super.key, required this.player, required this.active, this.isTranscoding});
+  const PlayerPerformanceOverlay({super.key, required this.player, required this.active, this.isTranscoding, this.snapshotOnly = false});
 
   @override
   State<PlayerPerformanceOverlay> createState() => _PlayerPerformanceOverlayState();
@@ -47,17 +48,26 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         });
       }
     });
-    if (widget.active) _statsService.startPolling();
+    if (widget.active) _startStats();
+  }
+
+  void _startStats() {
+    if (widget.snapshotOnly) {
+      _statsService.refreshOnce();
+    } else {
+      _statsService.startPolling();
+    }
   }
 
   @override
   void didUpdateWidget(PlayerPerformanceOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active == oldWidget.active) return;
+    if (widget.active == oldWidget.active && widget.snapshotOnly == oldWidget.snapshotOnly) return;
+    _statsService.stopPolling();
     // The last values stay on the card while it fades out; only the polling
     // stops.
     if (widget.active) {
-      _statsService.startPolling();
+      _startStats();
     } else {
       _statsService.stopPolling();
     }

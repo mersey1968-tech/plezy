@@ -48,6 +48,9 @@ class PerformanceStatsService {
 
   Stream<PerformanceStats> get statsStream => _statsController.stream;
 
+  /// Fetch one snapshot without a timer or frame-timing callback.
+  Future<void> refreshOnce() => _fetchStats();
+
   /// Start polling for stats at regular intervals.
   void startPolling() {
     _pollingTimer?.cancel();

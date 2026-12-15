@@ -1537,7 +1537,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         child: _buildSkipMarkerButton(),
                       ),
                     ),
-                  if (_showPerformanceOverlay)
+                  if (_showPerformanceOverlay && !isCinemaTv)
                     AnimatedPositioned(
                       duration: const Duration(milliseconds: 200),
                       curve: Curves.easeInOut,
