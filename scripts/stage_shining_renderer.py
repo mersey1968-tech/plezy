@@ -39,6 +39,32 @@ for name, command in steps:
             assert command.count(original) == 1
             command = command.replace(original, original + " -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384", 1)
             aligned.add(library)
+    if name == "Native EGL actual presentation diagnostics":
+        # Query extended timestamps only for a bounded number of already
+        # presented diagnostic frames. Never wait on a GPU fence.
+        command += r"""
+cat >> /tmp/reflite_timing.c <<'C'
+JNIEXPORT jlongArray JNICALL Java_com_example_liteplayer_ReferenceScalerView_traceFrameTimes(JNIEnv* e,jobject o,jlong id) {
+  EGLDisplay d=eglGetCurrentDisplay(); EGLSurface s=eglGetCurrentSurface(EGL_DRAW);
+  time_fn f=(time_fn)eglGetProcAddress("eglGetFrameTimestampsANDROID");
+  support_fn supported=(support_fn)eglGetProcAddress("eglGetFrameTimestampSupportedANDROID");
+  EGLint all[5]={EGL_REQUESTED_PRESENT_TIME_ANDROID,EGL_RENDERING_COMPLETE_TIME_ANDROID,
+    EGL_COMPOSITION_LATCH_TIME_ANDROID,EGL_FIRST_COMPOSITION_START_TIME_ANDROID,
+    EGL_FIRST_COMPOSITION_GPU_FINISHED_TIME_ANDROID};
+  EGLint names[5]; int indices[5]; int count=0;
+  int64_t values[5]; jlong out[5]={-1,-1,-1,-1,-1};
+  if(f && supported && d!=EGL_NO_DISPLAY && s!=EGL_NO_SURFACE) {
+    for(int i=0;i<5;i++) if(supported(d,s,all[i])) { names[count]=all[i]; indices[count++]=i; }
+    if(count && f(d,s,(uint64_t)id,count,names,values)) {
+      for(int i=0;i<count;i++) out[indices[i]]=(jlong)values[i];
+    }
+  }
+  jlongArray arr=(*e)->NewLongArray(e,5);
+  if(arr) (*e)->SetLongArrayRegion(e,arr,0,5,out);
+  return arr;
+}
+C
+"""
     print("Shining source step:", name, flush=True)
     subprocess.run(["bash", "-euo", "pipefail", "-c", command], cwd=SRC, check=True)
 assert aligned == {"libreflite_timing.so", "libshining_gpu.so"}, aligned
@@ -200,6 +226,133 @@ s = s.replace(old, new, 1)
 old = "    fun filmPresentationReport() = filmPresentSummary"
 assert s.count(old) == 1
 s = s.replace(old, old + '\n    fun midpointReport() = "Midpoint requests=$gridFrames resets=$gridResets"', 1)
+p.write_text(s)
+
+# Diagnostic-only 720p/25/50 trace: retain the exact #102 midpoint algorithm,
+# including its unchanged target lead. Capture timestamps for a normal frame
+# and the first short/long presentation interval (both sides of each interval).
+s = p.read_text()
+old = '    fun midpointReport() = "Midpoint requests=$gridFrames resets=$gridResets"'
+assert s.count(old) == 1
+s = s.replace(old, """    private external fun traceFrameTimes(id: Long): LongArray?
+    private val traceIds = LongArray(64) { -1L }
+    private val traceTargets = LongArray(64)
+    private val traceSubmits = LongArray(64)
+    private val traceDrawStarts = LongArray(64)
+    private var currentTraceTarget = 0L
+    private var currentTraceDrawStart = 0L
+    private var previousTraceId = -1L
+    private var previousTraceActual = 0L
+    @Volatile private var minimumTraceLead = Long.MAX_VALUE
+    @Volatile private var onGridOutliers = 0L
+    @Volatile private var otherGridOutliers = 0L
+    @Volatile private var normalTrace = ""
+    @Volatile private var longTrace = ""
+    @Volatile private var shortTrace = ""
+    private fun traceActive() = srcH == 720 && filmPresentReferenceNs == 40000000L
+    private fun traceSlot(id: Long) = (id and 63L).toInt()
+    private fun traceTarget(id: Long): Long {
+        val slot=traceSlot(id)
+        return if (id >= 0L && traceIds[slot]==id) traceTargets[slot] else 0L
+    }
+    private fun captureTrace(id: Long) {
+        if (!traceActive()) return
+        val slot=traceSlot(id)
+        val now=System.nanoTime()
+        traceIds[slot]=id
+        traceTargets[slot]=currentTraceTarget
+        traceSubmits[slot]=now
+        traceDrawStarts[slot]=currentTraceDrawStart
+        if (currentTraceTarget>0L) minimumTraceLead=minOf(minimumTraceLead,currentTraceTarget-now)
+    }
+    private fun describeTrace(id: Long, actual: Long): String {
+        val slot=traceSlot(id)
+        val target=traceTarget(id)
+        if (target<=0L) return "no midpoint request"
+        val times=try { traceFrameTimes(id) } catch (_: Throwable) { null }
+        fun ms(ns: Long) = (ns/100000L/10.0).toString()
+        fun relative(index: Int): String {
+            val t=times?.getOrNull(index) ?: -1L
+            return if (t>0L) ms(t-target) else "n/a"
+        }
+        return "lead=" + ms(target-traceSubmits[slot]) +
+            " cpu=" + ms(traceSubmits[slot]-traceDrawStarts[slot]) +
+            " req/gpu/latch/pres=" + relative(0) + "/" + relative(1) + "/" + relative(2) + "/" + ms(actual-target)
+    }
+    private fun observeTrace(id: Long, actual: Long) {
+        if (!traceActive()) return
+        if (actual<=0L) {
+            previousTraceId=-1L;previousTraceActual=0L
+            return
+        }
+        if (previousTraceActual>0L) {
+            val dt=actual-previousTraceActual
+            val target=traceTarget(id)
+            val previousTarget=traceTarget(previousTraceId)
+            if (dt in 1L..250000000L && kotlin.math.abs(dt-40000000L)>4800000L) {
+                if (target>0L && previousTarget>0L &&
+                    kotlin.math.abs(target-previousTarget-40000000L)<=4800000L) onGridOutliers++
+                else otherGridOutliers++
+                if (dt>40000000L && longTrace.isEmpty()) {
+                    longTrace="Long " + (dt/1000000L) + "ms prev: " +
+                        describeTrace(previousTraceId,previousTraceActual) +
+                        "\\nNext: " + describeTrace(id,actual)
+                    android.util.Log.i("ShiningCadence",longTrace)
+                }
+                if (dt<40000000L && shortTrace.isEmpty()) {
+                    shortTrace="Short " + (dt/1000000L) + "ms prev: " +
+                        describeTrace(previousTraceId,previousTraceActual) +
+                        "\\nNext: " + describeTrace(id,actual)
+                    android.util.Log.i("ShiningCadence",shortTrace)
+                }
+            } else if (normalTrace.isEmpty() && target>0L && previousTarget>0L &&
+                filmPresentSamples>=24L && kotlin.math.abs(dt-40000000L)<=4800000L) {
+                normalTrace="Normal: " + describeTrace(id,actual)
+            }
+        }
+        previousTraceId=id
+        previousTraceActual=actual
+    }
+    fun midpointReport(): String {
+        val lead=minimumTraceLead
+        return "Midpoint " + gridFrames + "/" + gridResets +
+            " min lead=" + (if (lead==Long.MAX_VALUE) "n/a" else (lead/100000L/10.0).toString()+"ms") +
+            "\\nOn-grid/other outliers=" + onGridOutliers + "/" + otherGridOutliers +
+            (if (normalTrace.isEmpty()) "" else "\\n"+normalTrace) +
+            (if (longTrace.isEmpty()) "" else "\\n"+longTrace) +
+            (if (shortTrace.isEmpty() || longTrace.isNotEmpty()) "" else "\\n"+shortTrace)
+    }
+""", 1)
+old = "        gridFresh=false"
+assert s.count(old) == 1
+s = s.replace(old, old + "\n        currentTraceTarget=0L; currentTraceDrawStart=drawStart", 1)
+old = "android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),target)) gridFrames++"
+assert s.count(old) == 1
+s = s.replace(old, """android.opengl.EGL14.eglGetCurrentSurface(android.opengl.EGL14.EGL_DRAW),target)) {
+            gridFrames++
+            if (traceActive()) currentTraceTarget=target
+        }""", 1)
+old = "val t = actualTime(frameIds.peekFirst())"
+assert s.count(old) == 1
+s = s.replace(old, "val measuredId = frameIds.peekFirst()\n            val t = actualTime(measuredId)", 1)
+old = "frameIds.removeFirst()"
+assert s.count(old) == 1
+s = s.replace(old, old + "\n            observeTrace(measuredId,t)", 1)
+old = "if (id>=0L) frameIds.addLast(id)"
+assert s.count(old) == 1
+s = s.replace(old, "if (id>=0L) { captureTrace(id); frameIds.addLast(id) }", 1)
+old = '        filmPresentSummary="No valid EGL present timestamps"'
+assert s.count(old) == 1
+s = s.replace(old, old + """
+        traceIds.fill(-1L)
+        traceTargets.fill(0L)
+        previousTraceId=-1L
+        previousTraceActual=0L
+        minimumTraceLead=Long.MAX_VALUE
+        onGridOutliers=0L
+        otherGridOutliers=0L
+        normalTrace="";longTrace="";shortTrace=""
+""", 1)
 p.write_text(s)
 
 for name in ("reflite", "bbc-luts"):
