@@ -1,0 +1,120 @@
+name: 23.976 isolated film regression
+on:
+  push:
+    branches: [reflite-23976-isolated-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  film-cadence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 089482848bdeeffe1be3284fe9077f1c17d9ecca
+          path: b54
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e8e435ff74a6e49e7cd094454c0c539530ad2de
+          path: refined
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile actual production selector and diagnostic arithmetic
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          rel='android/app/src/main/kotlin/com/edde746/plezy'
+          for name in ('b54','refined'):
+              code=(Path(name)/rel/'shared/DisplayModeSelector.kt').read_text()
+              # Namespace only, so both unmodified policies can run in the same JVM.
+              Path(name+'.kt').write_text(code.replace('package com.edde746.plezy.shared','package audit.'+name,1))
+          core=(Path('refined')/rel/'exoplayer/ExoPlayerCore.kt').read_text()
+          trace=core.split('  private class FilmCadenceTrace {',1)[1].split('  @Volatile private var filmCadenceTrace',1)[0]
+          periods=core.split('  private fun diagnosticCadencePeriodNs',1)[1].split('  private class FilmCadenceTrace',1)[0]
+          stage=Path('refined/scripts/stage_shining_renderer.py').read_text()
+          egl=stage.split('    @Volatile private var filmPresentReferenceNs = 0L',1)[1].split('"""',1)[0]
+          egl='    @Volatile private var filmPresentReferenceNs = 0L'+egl
+          egl=egl.replace('private fun recordFilmPresentInterval','fun recordFilmPresentInterval')
+          Path('Extracted.kt').write_text('fun diagnosticCadencePeriodNs'+periods+'\nclass FilmCadenceTrace {'+trace+'\nclass EGLProbe {\n'+egl+'\n}\n')
+          PY
+          cat > Test.kt <<'KOTLIN'
+          import audit.b54.DisplayModeSelector as B
+          import audit.refined.DisplayModeSelector as R
+          import kotlin.random.Random
+          import kotlin.math.abs
+          fun ns(i:Long)=i*1001_000_000_000L/24000L
+          fun pts(i:Long)=((ns(i)+500_000L)/1_000_000L)*1000L
+          const val PERIOD=41_708_333L
+          fun main() {
+            val fps=24000f/1001f
+            val hz=listOf(23.976025f,24.000002f,25f,29.97f,30f,50f,59.94f,60f)
+            val base=hz.mapIndexed { i,r -> B.ModeInfo(i+1,3840,2160,r) }
+            val refined=hz.mapIndexed { i,r -> R.ModeInfo(i+1,3840,2160,r) }
+            val rng=Random(23976)
+            var checks=0
+            repeat(200) {
+              for(i in hz.indices) for (height in listOf(720,1080,2160)) {
+                val width=height*16/9
+                for (source in listOf(fps,24f)) {
+                  val expected=if(source==24f) hz[1] else hz[0]
+                  val a=B.findBestMode(source,base[i],base.shuffled(rng),width,height,false)!!
+                  val b=R.findBestMode(source,refined[i],refined.shuffled(rng),width,height,false)!!
+                  check(abs(a.mode.refreshRate-expected)<0.001f)
+                  check(abs(b.mode.refreshRate-expected)<0.001f)
+                  check(b.mode.width==3840 && b.mode.height==2160)
+                  checks++
+                }
+              }
+            }
+            println("Film versus integer-rate mode selection: "+checks+" scenarios verified on EACH revision")
+            val oldAlt=base.filter{it.modeId!=1}+B.ModeInfo(9,3840,2160,47.95205f)
+            val newAlt=refined.filter{it.modeId!=1}+R.ModeInfo(9,3840,2160,47.95205f)
+            check(B.findBestMode(fps,base.last(),oldAlt,3840,2160,false)!!.mode.modeId==2)
+            check(R.findBestMode(fps,refined.last(),newAlt,3840,2160,false)!!.mode.modeId==9)
+            println("No exact 23.976 mode, but 47.952 available: B54 chooses 24; refined chooses exact 2x")
+            check(R.confirmsRequestedMode(refined[0],refined[0],8))
+            check(!R.confirmsRequestedMode(refined[1],refined[0],8))
+            check(!R.confirmsRequestedMode(R.ModeInfo(11,1920,1080,hz[0]),refined[0],8))
+            check(!R.confirmsRequestedMode(refined[0],refined[0],1))
+            check(R.confirmsRequestedMode(R.ModeInfo(11,3840,2160,23.976f),refined[0],8))
+            println("HDMI confirmation: rejects 24.000 Hz, wrong resolution, and unchanged start; accepts true equivalent")
+            check(diagnosticCadencePeriodNs(fps)==PERIOD)
+            check(diagnosticCadencePeriodNs(24f)==41_666_667L)
+            val tr=FilmCadenceTrace()
+            val egl=EGLProbe()
+            egl.configureFilmPresentationProbe(PERIOD)
+            egl.recordFilmPresentInterval(PERIOD)
+            val n=172560L // latest complete 120-interval report just under two hours.
+            for(i in 0L..n) {
+              tr.sample(pts(i),ns(i),PERIOD)
+              if(i>0) egl.recordFilmPresentInterval(ns(i)-ns(i-1))
+            }
+            check(tr.report.contains("intervals="+n) && Regex("outliers=0").findAll(tr.report).count()==2) { tr.report }
+            check(egl.filmPresentationReport().contains("EGL presents="+n) && egl.filmPresentationReport().contains("outliers=0")) { egl.filmPresentationReport() }
+            println("Film timestamp trace: "+tr.report)
+            println("Film synthetic EGL trace: "+egl.filmPresentationReport())
+            val gap=FilmCadenceTrace()
+            for(i in 0L..2880L) gap.sample(pts(i+if(i>=100L) 1L else 0L),ns(i),PERIOD)
+            check(gap.report.contains("max=84000 outliers=1")||gap.report.contains("max=83000 outliers=1")) { gap.report }
+            check(gap.report.substringAfter("scheduled release").contains("outliers=0")) { gap.report }
+            println("Single missing source interval correctly identified separately from scheduled release: "+gap.report)
+            val jump=FilmCadenceTrace()
+            for(i in 0L..2883L) {
+              val shift=listOf(500L,1000L,1500L).count { i>=it }*10_000_000_000L
+              jump.sample(pts(i)+shift/1000,ns(i)+shift,PERIOD)
+            }
+            check(jump.report.contains("intervals=2880") && jump.report.contains("discontinuities=3") && Regex("outliers=0").findAll(jump.report).count()==2) { jump.report }
+            println("Three injected timeline/seek jumps counted separately: "+jump.report)
+            val expected=(24000.0/1001.0)
+            println("24 Hz mismatch yields one accumulated refresh every "+1.0/(24.0-expected)+" seconds")
+          }
+          KOTLIN
+          kotlinc b54.kt refined.kt Extracted.kt Test.kt -include-runtime -d film.jar
+          java -jar film.jar
