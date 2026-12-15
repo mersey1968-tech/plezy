@@ -9,7 +9,9 @@ plugins {
 
 android {
   namespace = "com.edde746.plezy.libass"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) { minorApiLevel = 0 }
+  }
   // Matches the app's latest stable NDK so every project-owned native library
   // is built with the same 16 KB page-size-capable libc++ toolchain. That copy
   // is NOT what ships: the app packages the mpv-android AAR's copy with top
