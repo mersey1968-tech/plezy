@@ -52,29 +52,19 @@ class _CountingStatsPlayer implements Player {
 void main() {
   Widget wrap(Widget child) => MaterialApp(home: Scaffold(body: child));
 
-  testWidgets('an auto-hidden overlay stops polling and resumes when it comes back', (tester) async {
-    // Auto-hide only fades the card; the State stays mounted, so without the
-    // `active` gate the 500 ms poll kept issuing ~37 blocking native property
-    // reads per tick behind a fully transparent widget.
+  testWidgets('pause information fetches once per mount and never polls', (tester) async {
     final player = _CountingStatsPlayer();
-
-    await tester.pumpWidget(wrap(PlayerPerformanceOverlay(player: player, active: false)));
+    await tester.pumpWidget(wrap(PlayerPerformanceOverlay(player: player)));
     await tester.pump(const Duration(seconds: 2));
-
-    expect(player.statsCalls, 0);
-
-    await tester.pumpWidget(wrap(PlayerPerformanceOverlay(player: player, active: true)));
+    expect(player.statsCalls, 1);
+    await tester.pump(const Duration(minutes: 5));
+    expect(player.statsCalls, 1);
+    await tester.pumpWidget(wrap(const SizedBox.shrink()));
     await tester.pump(const Duration(seconds: 2));
-
-    final whileVisible = player.statsCalls;
-    expect(whileVisible, greaterThan(1));
-
-    // Hiding it again has to stop the timer, not merely skip a tick.
-    await tester.pumpWidget(wrap(PlayerPerformanceOverlay(player: player, active: false)));
+    expect(player.statsCalls, 1);
+    await tester.pumpWidget(wrap(PlayerPerformanceOverlay(player: player)));
     await tester.pump(const Duration(seconds: 2));
-
-    expect(player.statsCalls, whileVisible);
-
+    expect(player.statsCalls, 2);
     await tester.pumpWidget(wrap(const SizedBox.shrink()));
   });
 }

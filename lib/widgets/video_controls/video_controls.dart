@@ -79,7 +79,6 @@ import 'widgets/mobile_skip_zones.dart';
 import 'widgets/skip_marker_button.dart';
 import 'widgets/screen_lock_overlay.dart';
 import 'widgets/track_chapter_controls.dart';
-import 'widgets/performance_overlay/performance_overlay.dart';
 import '../rasterized_gradient.dart';
 import 'mobile_video_controls.dart';
 import 'desktop_video_controls.dart';
@@ -868,8 +867,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   bool _skipButtonDismissed = false;
   Timer? _skipButtonDismissTimer;
   // Performance overlay
-  bool get _showPerformanceOverlay => _settings.read(SettingsService.showPerformanceOverlay);
-  bool get _autoHidePerformanceOverlay => _settings.read(SettingsService.autoHidePerformanceOverlay);
   // Long-press 2x speed state
   bool _isLongPressing = false;
   // Subtitle visibility toggle state
@@ -954,8 +951,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
       SettingsService.skipCreditsMode,
       SettingsService.autoSkipDelay,
       SettingsService.videoPlayerNavigationEnabled,
-      SettingsService.showPerformanceOverlay,
-      SettingsService.autoHidePerformanceOverlay,
       SettingsService.clickVideoTogglesPlayback,
       SettingsService.showChapterMarkersOnTimeline,
     ]);
@@ -1186,11 +1181,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   @override
   Widget build(BuildContext context) {
     final isMobile = PlatformDetector.isMobile(context) && !PlatformDetector.isTV();
-    // Auto-hide only fades the performance card out; the same flag also has to
-    // stop its 500 ms native stats poll, which would otherwise keep running
-    // behind a fully transparent widget.
     final isCinemaTv = PlatformDetector.isTV();
-    final performanceOverlayVisible = !_autoHidePerformanceOverlay || _showControls;
 
     // Hide ALL controls when in PiP mode (except macOS where main window stays visible)
     return ValueListenableBuilder<bool>(
@@ -1535,33 +1526,6 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                         opacity: 1.0,
                         duration: tokens(context).slow,
                         child: _buildSkipMarkerButton(),
-                      ),
-                    ),
-                  if (_showPerformanceOverlay && !isCinemaTv)
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeInOut,
-                      top: _showControls ? (isMobile ? 100.0 : 60.0) : 16.0,
-                      left: 16,
-                      right: 16,
-                      // Clear the bottom controls (same clearance as the skip button) so the
-                      // overlay can shrink to fit instead of being clipped by the screen edge.
-                      bottom: !_showControls ? 16.0 : (isMobile ? 80.0 : 115.0),
-                      // Align loosens the tight constraints from the fully-anchored Positioned;
-                      // without it the card would stretch to fill the whole region.
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: AnimatedOpacity(
-                          opacity: performanceOverlayVisible ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 200),
-                          child: IgnorePointer(
-                            child: PlayerPerformanceOverlay(
-                              player: widget.player,
-                              active: performanceOverlayVisible,
-                              isTranscoding: widget.isLive || widget.isOfflinePlayback ? null : widget.isTranscoding,
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   if (_isScreenLocked) Positioned.fill(child: ScreenLockOverlay(onUnlock: _unlockScreen)),

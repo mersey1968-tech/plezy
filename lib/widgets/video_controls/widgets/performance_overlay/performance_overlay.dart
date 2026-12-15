@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -9,25 +8,15 @@ import '../../../../mpv/mpv.dart';
 import 'performance_stats.dart';
 import 'performance_stats_service.dart';
 
-/// A toggleable overlay displaying real-time video player performance statistics.
-///
-/// Shows a single card with two columns of metrics organized by section.
-/// Positioned in the top-left corner of the video player.
+/// Static pause-time playback information; mounted only when paused.
 class PlayerPerformanceOverlay extends StatefulWidget {
   final Player player;
-
-  /// Whether the card is actually visible. Auto-hide fades the overlay out
-  /// without unmounting it, so the State survives; without this gate the
-  /// 500 ms stats poll kept issuing ~37 blocking native property reads per
-  /// tick behind a fully transparent widget.
-  final bool active;
-  final bool snapshotOnly;
 
   /// Whether the server is transcoding this stream, or null when the stream
   /// has no server play method (live TV, offline playback).
   final bool? isTranscoding;
 
-  const PlayerPerformanceOverlay({super.key, required this.player, required this.active, this.isTranscoding, this.snapshotOnly = false});
+  const PlayerPerformanceOverlay({super.key, required this.player, this.isTranscoding});
 
   @override
   State<PlayerPerformanceOverlay> createState() => _PlayerPerformanceOverlayState();
@@ -48,29 +37,7 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         });
       }
     });
-    if (widget.active) _startStats();
-  }
-
-  void _startStats() {
-    if (widget.snapshotOnly) {
-      _statsService.refreshOnce();
-    } else {
-      _statsService.startPolling();
-    }
-  }
-
-  @override
-  void didUpdateWidget(PlayerPerformanceOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.active == oldWidget.active && widget.snapshotOnly == oldWidget.snapshotOnly) return;
-    _statsService.stopPolling();
-    // The last values stay on the card while it fades out; only the polling
-    // stops.
-    if (widget.active) {
-      _startStats();
-    } else {
-      _statsService.stopPolling();
-    }
+    _statsService.refreshOnce();
   }
 
   @override
@@ -172,7 +139,6 @@ class _PlayerPerformanceOverlayState extends State<PlayerPerformanceOverlay> {
         if (widget.isTranscoding case final transcoding?)
           _metric(t.performanceOverlay.playMethod, transcoding ? t.fileInfo.transcoding : t.fileInfo.directPlay),
         _metric(t.performanceOverlay.memory, _stats.appMemoryFormatted),
-        _metric(t.performanceOverlay.uiFps, _stats.uiFpsFormatted),
       ]),
     ];
 

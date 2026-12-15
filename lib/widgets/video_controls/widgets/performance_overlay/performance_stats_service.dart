@@ -2,45 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform, ProcessInfo;
 
-import 'package:flutter/scheduler.dart';
-
 import '../../../../mpv/mpv.dart';
 import '../../../../utils/app_logger.dart';
 import '../../../../utils/codec_utils.dart';
 import 'performance_stats.dart';
 
-/// Service that polls player properties and provides performance stats via a stream.
-///
-/// Supports both MPV (desktop/iOS) and ExoPlayer (Android) backends.
-/// Handles runtime backend switching (e.g., ExoPlayer -> MPV fallback on Android).
-///
-/// Usage:
-/// ```dart
-/// final service = PerformanceStatsService(player);
-/// service.startPolling();
-/// service.statsStream.listen((stats) => print(stats.resolution));
-/// service.stopPolling();
-/// service.dispose();
-/// ```
+/// Reads one playback information snapshot; no periodic polling.
 class PerformanceStatsService {
   final Player player;
-  Timer? _pollingTimer;
   final _statsController = StreamController<PerformanceStats>.broadcast();
 
-  /// The interval between stats updates.
-  static const pollInterval = Duration(milliseconds: 500);
-
-  // FPS tracking
-  int _frameCount = 0;
-  DateTime _lastFpsUpdate = DateTime.now();
-  double? _currentUiFps;
-  bool _fpsTrackingActive = false;
-  bool _fpsCallbackRegistered = false;
-
-  // Track runtime player type for logging (can differ from Dart object type after fallback)
-  // Values: 'exoplayer', 'mpv', or 'unknown'
-  String _runtimePlayerType = 'unknown';
-  StreamSubscription<void>? _backendSwitchedSubscription;
   bool _fetchInProgress = false;
   bool _disposed = false;
 
@@ -51,75 +22,11 @@ class PerformanceStatsService {
   /// Fetch one snapshot without a timer or frame-timing callback.
   Future<void> refreshOnce() => _fetchStats();
 
-  /// Start polling for stats at regular intervals.
-  void startPolling() {
-    _pollingTimer?.cancel();
-
-    // Listen for backend switches (only the Android ExoPlayer -> MPV
-    // fallback ever emits; the stream is silent elsewhere).
-    _backendSwitchedSubscription?.cancel();
-    _backendSwitchedSubscription = player.streams.backendSwitched.listen((_) {
-      _updateRuntimePlayerType();
-    });
-
-    // Start FPS tracking
-    _startFpsTracking();
-    // Fetch immediately, then poll
-    _fetchStats();
-    _pollingTimer = Timer.periodic(pollInterval, (_) => _fetchStats());
-  }
-
-  /// Update the runtime player type by querying the native layer.
-  Future<void> _updateRuntimePlayerType() async {
-    _runtimePlayerType = await player.runtimePlayerType();
-    appLogger.d('Performance stats: runtime player type updated to $_runtimePlayerType');
-  }
-
-  void _startFpsTracking() {
-    _frameCount = 0;
-    _lastFpsUpdate = DateTime.now();
-    _fpsTrackingActive = true;
-    if (!_fpsCallbackRegistered) {
-      _fpsCallbackRegistered = true;
-      SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
-    }
-  }
-
-  /// Called with completed frame timings to count FPS without retaining an
-  /// app-lifetime persistent callback.
-  void _onFrameTimings(List<FrameTiming> timings) {
-    if (!_fpsTrackingActive) return;
-    _frameCount += timings.length;
-    final now = DateTime.now();
-    final elapsed = now.difference(_lastFpsUpdate);
-    if (elapsed.inMilliseconds >= 1000) {
-      _currentUiFps = _frameCount * 1000 / elapsed.inMilliseconds;
-      _frameCount = 0;
-      _lastFpsUpdate = now;
-    }
-  }
-
-  void stopPolling() {
-    _pollingTimer?.cancel();
-    _pollingTimer = null;
-    _fpsTrackingActive = false;
-    _currentUiFps = null;
-    if (_fpsCallbackRegistered) {
-      SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
-      _fpsCallbackRegistered = false;
-    }
-  }
-
   /// Fetch all performance stats from the player.
   Future<void> _fetchStats() async {
     if (_disposed || _fetchInProgress) return;
     _fetchInProgress = true;
     try {
-      // Ensure we know the runtime type on first fetch
-      if (_runtimePlayerType == 'unknown') {
-        await _updateRuntimePlayerType();
-      }
-
       if (player.providesNativeStats) {
         // Android (ExoPlayer or MPV fallback): the native side returns
         // appropriate stats based on which backend is active.
@@ -199,7 +106,6 @@ class PerformanceStatsService {
         dvSourceProfile: (statsMap['dvSourceProfile'] as num?)?.toInt(),
         dvRoute: DvRoute.fromId(statsMap['dvRoute'] as String?),
         appMemoryBytes: appMemory,
-        uiFps: _currentUiFps,
       );
       _emit(stats);
     } else {
@@ -245,7 +151,6 @@ class PerformanceStatsService {
         dvPlaybackPath: statsMap['dvPlaybackPath'] as String?,
         // App metrics
         appMemoryBytes: appMemory,
-        uiFps: _currentUiFps,
       );
       _emit(stats);
     }
@@ -355,7 +260,6 @@ class PerformanceStatsService {
       aspectName: videoResults?[10],
       rotate: _parseInt(videoResults?[11]),
       appMemoryBytes: appMemory,
-      uiFps: _currentUiFps,
     );
 
     _emit(stats);
@@ -476,9 +380,6 @@ class PerformanceStatsService {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
-    _backendSwitchedSubscription?.cancel();
-    _backendSwitchedSubscription = null;
-    stopPolling();
     _statsController.close();
   }
 }

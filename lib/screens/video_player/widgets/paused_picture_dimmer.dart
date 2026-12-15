@@ -160,8 +160,6 @@ class _PausedPictureDimmerState extends State<PausedPictureDimmer> with WidgetsB
                   child: RepaintBoundary(
                     child: PlayerPerformanceOverlay(
                       player: widget.player,
-                      active: true,
-                      snapshotOnly: true,
                       isTranscoding: widget.isTranscoding,
                     ),
                   ),
