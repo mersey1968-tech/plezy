@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate]
+    branches: [reflite-cinema-96-media3-112]
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +61,10 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          if ! test -s "$SDK/platforms/android-37/android.jar"; then
+            "$SDKMANAGER" --install "platforms;android-37"
+          fi
+          test -s "$SDK/platforms/android-37/android.jar"
           for version in 27.2.12479018 28.2.13676358; do
             if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
               continue
@@ -106,6 +110,13 @@ jobs:
       - name: Candidate regression suite
         if: github.ref_name == 'reflite-b54-verified-candidate'
         run: flutter test --reporter expanded test/screens/video_player/completion_latch_test.dart test/screens/video_player/end_of_stream_completion_test.dart test/screens/video_player/spurious_eof_recovery_test.dart test/widgets/track_sheet_test.dart test/widgets/video_controls_test.dart test/services/plex_client_http_contract_test.dart
+      - name: Verify resolved Media3 version
+        working-directory: android
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency androidx.media3:media3-exoplayer --console=plain | tee "$RUNNER_TEMP/media3-release-resolution.txt"
+          grep -F 'androidx.media3:media3-exoplayer:1.12.0-rc01' "$RUNNER_TEMP/media3-release-resolution.txt"
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
       # Staging APK uses the runner key only. Re-sign locally with the private
@@ -127,6 +138,8 @@ jobs:
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Clean.apk | tee /tmp/reflite-apk.txt
           grep -F "package: name='com.rc0.cinema' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
+          grep -F "sdkVersion:'25'" /tmp/reflite-apk.txt
+          grep -F "targetSdkVersion:'36'" /tmp/reflite-apk.txt
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
           unzip -Z1 dist/B54-Clean.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
@@ -153,3 +166,15 @@ jobs:
           name: B54-Clean-ARM64-staging
           path: dist/B54-Clean.apk
           if-no-files-found: error
+      - name: Run Media3 adapter and cadence JVM regression tests
+        working-directory: android
+        run: ./gradlew :app:testReleaseUnitTest -x :app:compileFlutterBuildRelease -Ptarget-platform=android-arm64 --tests '*ObservingLoadControlTest' --tests '*PgsCompositionParserTest' --tests '*DisplayModeSelectorTest' --tests '*SubtitleClockTest' --console=plain
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: B54-Media3-112-regression-reports
+          path: |
+            build/**/test-results/**/*.xml
+            android/**/build/test-results/**/*.xml
+            ${{ runner.temp }}/media3-release-resolution.txt
+          if-no-files-found: warn
