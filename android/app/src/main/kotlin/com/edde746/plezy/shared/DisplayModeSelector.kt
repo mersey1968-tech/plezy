@@ -67,6 +67,14 @@ object DisplayModeSelector {
 
   private data class Candidate(val mode: ModeInfo, val match: RefreshRateMatch)
 
+  /** Confirm the selected HDMI mode, not merely a rate within the candidate-selection tolerance.
+   * A different mode ID is acceptable only at the same resolution and effectively identical refresh.
+   */
+  fun confirmsRequestedMode(current: ModeInfo, target: ModeInfo, startModeId: Int): Boolean =
+    current.modeId != startModeId &&
+      current.width == target.width && current.height == target.height &&
+      abs(current.refreshRate - target.refreshRate) < PRECISE_RATE_ERROR
+
   /** [period] video frames before the vsync pattern repeats; [drift] is how
    * far it misses a whole number of vsyncs, per frame, so `1 / (drift * fps)`
    * is the mean seconds between cadence breaks. Period 1 means every frame is

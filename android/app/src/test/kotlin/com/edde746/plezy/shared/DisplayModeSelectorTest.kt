@@ -389,4 +389,15 @@ class DisplayModeSelectorTest {
     val choice = select(23.976f, current = nominal120, modes = listOf(nominal120, fractional120))
     assertEquals("avoid a periodic cadence break", fractional120, choice?.mode)
   }
+  @Test
+  fun lockConfirmationRejectsNominalRateWhenFractionalRateWasRequested() {
+    val target = ModeInfo(100, 3840, 2160, 23.976f)
+    assertEquals(false, DisplayModeSelector.confirmsRequestedMode(ModeInfo(101, 3840, 2160, 24f), target, 1))
+    assertEquals(false, DisplayModeSelector.confirmsRequestedMode(ModeInfo(102, 3840, 2160, 119.88f), target, 1))
+    assertEquals(false, DisplayModeSelector.confirmsRequestedMode(ModeInfo(103, 1920, 1080, 23.976f), target, 1))
+    assertEquals(true, DisplayModeSelector.confirmsRequestedMode(target, target, 1))
+    assertEquals(true, DisplayModeSelector.confirmsRequestedMode(ModeInfo(104, 3840, 2160, 23.976002f), target, 1))
+    assertEquals(false, DisplayModeSelector.confirmsRequestedMode(target, target, target.modeId))
+  }
+
 }

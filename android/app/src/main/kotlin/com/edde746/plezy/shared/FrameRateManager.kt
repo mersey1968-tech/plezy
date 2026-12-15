@@ -72,6 +72,8 @@ class FrameRateManager(
     // A new session's switch must not be clobbered by a still-pending
     // deferred restore from the previous session's teardown.
     cancelPendingRestore()
+    // Even a no-op new request supersedes an older pending HDMI switch.
+    firePendingCompletion("superseded", switched = false)
     currentVideoFps = fps
     currentVideoWidth = videoWidth
     currentVideoHeight = videoHeight
@@ -177,8 +179,7 @@ class FrameRateManager(
   }
 
   private fun registerDisplayListener(
-    fps: Float,
-    targetModeId: Int,
+    targetMode: DisplayModeSelector.ModeInfo,
     startModeId: Int,
     extraDelayMs: Long,
     onComplete: (switched: Boolean) -> Unit
@@ -197,7 +198,7 @@ class FrameRateManager(
         // our display landing on the requested mode starts the settle clock;
         // everything else keeps the listener armed.
         if (displayId != (currentDisplay()?.displayId ?: Display.DEFAULT_DISPLAY)) return
-        if (!currentMatchesRequest(fps, targetModeId, startModeId)) {
+        if (!currentMatchesRequest(targetMode, startModeId)) {
           log("ignoring unrelated display change, currentMode=${currentModeDescription()}")
           return
         }
@@ -210,7 +211,7 @@ class FrameRateManager(
         cancelPendingCallbacks()
 
         val settle = Runnable {
-          firePendingCompletion("display settled", switched = currentMatchesRequest(fps, targetModeId, startModeId))
+          firePendingCompletion("display settled", switched = currentMatchesRequest(targetMode, startModeId))
         }
         pendingSettleRunnable = settle
         handler.postDelayed(settle, DISPLAY_SETTLE_MS + extraDelayMs)
@@ -221,23 +222,17 @@ class FrameRateManager(
     // Watchdog: if the TV never signals a display change (silently ignoring
     // the mode request), still complete after a bounded wait so the caller
     // doesn't hang.
-    val watchdog = Runnable { firePendingCompletion("watchdog", switched = currentMatchesRequest(fps, targetModeId, startModeId)) }
+    val watchdog = Runnable { firePendingCompletion("watchdog", switched = currentMatchesRequest(targetMode, startModeId)) }
     watchdogRunnable = watchdog
     handler.postDelayed(watchdog, DISPLAY_SETTLE_MS + extraDelayMs + WATCHDOG_MARGIN_MS)
   }
 
-  // Whether the display left the mode the request started from and landed on
-  // the requested one: the exact target, or — for a rate request — any mode
-  // whose refresh presents [fps] (a TV may pick a different-but-equivalent
-  // mode). The start mode is never a match even when its rate is a multiple
-  // of [fps]: the request exists because a better mode was selected over it.
-  // A resolution-only request (fps <= 0) only counts the exact target.
-  private fun currentMatchesRequest(fps: Float, targetModeId: Int, startModeId: Int): Boolean {
+  // The requested rate and resolution must have actually landed; accepting any
+  // approximate multiple can falsely release playback into a periodic cadence error.
+  private fun currentMatchesRequest(targetMode: DisplayModeSelector.ModeInfo, startModeId: Int): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
     val current = currentDisplayMode() ?: return false
-    if (current.modeId == startModeId) return false
-    if (current.modeId == targetModeId) return true
-    return DisplayModeSelector.matchRefreshRate(current.refreshRate, fps) != null
+    return DisplayModeSelector.confirmsRequestedMode(current.toModeInfo(), targetMode, startModeId)
   }
 
   private fun currentModeDescription(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -355,7 +350,7 @@ class FrameRateManager(
       onComplete(false)
       return
     }
-    registerDisplayListener(fps, modeToUse.modeId, currentMode.modeId, extraDelayMs, onComplete)
+    registerDisplayListener(modeToUse.toModeInfo(), currentMode.modeId, extraDelayMs, onComplete)
     window.attributes = window.attributes.apply { preferredDisplayModeId = modeToUse.modeId }
   }
 }
