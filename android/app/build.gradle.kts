@@ -90,7 +90,7 @@ val extractMpvNatives = tasks.register<Sync>("extractMpvNatives") {
   }
 }
 
-val media3Version = "1.11.0"
+val media3Version = "1.12.0-rc01"
 val mpvFfmpegVersion = "8.0.1"
 val mpvFfmpegSourceSha256 = "679aa13a19415d5ddab91e580084e3ab20c963c8240001e5cbb955a97bdd81b1"
 val mpvFfmpegSourceUrl = "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$mpvFfmpegVersion.tar.gz"
@@ -288,7 +288,7 @@ val downloadLibdovi = tasks.register("downloadLibdovi") {
 
 android {
   namespace = "com.edde746.plezy"
-  compileSdk = flutter.compileSdkVersion
+  compileSdk = 37
   buildToolsVersion = "36.1.0"
   ndkVersion = "29.0.14206865"
 
