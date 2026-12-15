@@ -7,6 +7,7 @@ import '../mpv/mpv.dart';
 import '../media/media_item.dart';
 import '../media/media_server_user_profile.dart';
 import '../media/media_source_info.dart';
+import '../services/playback_subtitle_resolver.dart';
 import '../services/scoped_player_prefs.dart';
 import '../services/settings_service.dart';
 import '../services/subtitle_preference.dart';
@@ -467,6 +468,22 @@ class TrackManager {
   /// Records an explicit user subtitle choice, retiring any pending automatic
   /// selection for the same reason as [onAudioTrackSelectedByUser].
   Future<void> onSubtitleTrackSelectedByUser(SubtitleTrack track, {int? sourceStreamId}) async {
+    // Keep the latest same-item preference for the compatible-player handoff,
+    // regardless of whether the server remembers track selections. Native
+    // track IDs can differ between ExoPlayer and mpv.
+    if (track.id == SubtitleTrack.off.id || track.uri != null) {
+      preferredSubtitleTrack = SubtitlePreference.trackOrNull(track);
+    } else {
+      final rows = mediaInfo?.subtitleTracks;
+      final source = rows == null
+          ? null
+          : sourceStreamId == null
+          ? findPlexTrackForMpvSubtitle(track, rows, allMpvTracks: player.state.tracks.subtitle)
+          : rows.where((row) => row.id == sourceStreamId).firstOrNull;
+      preferredSubtitleTrack = source == null
+          ? SubtitlePreference.demoteToIntent(SubtitlePreference.trackOrNull(track))
+          : SubtitlePreference.track(PlaybackSubtitleResolver.subtitleTrackForSource(source));
+    }
     await invalidatePendingSelection();
     await onSubtitleTrackChanged(track, sourceStreamId: sourceStreamId);
   }
