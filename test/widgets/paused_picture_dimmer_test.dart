@@ -88,6 +88,7 @@ void main() {
     final info = find.byType(PlayerPerformanceOverlay);
     final shade = find.byWidgetPredicate((w) => w is ColoredBox && w.color == const Color(0xCC000000));
     expect(info, findsNothing);
+    // A running movie must never acquire a pause timer or query diagnostics.
     await tester.pump(const Duration(minutes: 6));
     expect(player.statsCalls, 0);
     expect(shade, findsNothing);
