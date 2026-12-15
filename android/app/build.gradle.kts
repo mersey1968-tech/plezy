@@ -288,7 +288,9 @@ val downloadLibdovi = tasks.register("downloadLibdovi") {
 
 android {
   namespace = "com.edde746.plezy"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) { minorApiLevel = 0 }
+  }
   buildToolsVersion = "36.1.0"
   ndkVersion = "29.0.14206865"
 
