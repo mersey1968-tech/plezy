@@ -171,6 +171,35 @@ def recognize_wav(path, model_path, seconds_per_window=60):
             collect(recog.FinalResult())
     return result
 
+def recognize_whisper_wav(path, model_name, seconds_per_window=60):
+    """Independent, unprompted word recognition; same bounded audio budget."""
+    import numpy as np
+    from faster_whisper import WhisperModel
+    model = WhisperModel(model_name, device="cpu", compute_type="int8",
+                         cpu_threads=2, num_workers=1)
+    result = []
+    with wave.open(str(path), "rb") as audio:
+        rate, n = audio.getframerate(), audio.getnframes()
+        if rate != 16000 or audio.getnchannels() != 1 or audio.getsampwidth() != 2:
+            raise ValueError("expected 16 kHz mono PCM16")
+        length = min(n, int(seconds_per_window * rate))
+        starts = [0] if n <= 3 * length else [0, (n-length)//2, n-length]
+        if len(starts) == 1:
+            length = n
+        for begin in starts:
+            audio.setpos(begin)
+            samples = np.frombuffer(audio.readframes(length), dtype="<i2").astype(np.float32) / 32768
+            segments, _ = model.transcribe(
+                samples, language="en", beam_size=5, word_timestamps=True,
+                condition_on_previous_text=False, vad_filter=True,
+                vad_parameters={"min_silence_duration_ms":500,"speech_pad_ms":200},
+                temperature=0.0)
+            for segment in segments:
+                for word in segment.words or ():
+                    result.append(Word(word.word, word.start+begin/rate,
+                                       word.end+begin/rate, word.probability))
+    return result
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("srt")

@@ -11,10 +11,10 @@ import tempfile
 import time
 import wave
 from dataclasses import replace
-from align import Cue, estimate, recognize_wav
+from align import Cue, estimate, recognize_wav, recognize_whisper_wav, anchors
 from test_align import LINES
 
-def run(model):
+def run(model, engine):
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)
         rate=16000
@@ -43,7 +43,7 @@ def run(model):
             out.setframerate(rate)
             out.writeframes(samples.tobytes())
         t=time.monotonic()
-        words=recognize_wav(wav,model)
+        words=(recognize_whisper_wav if engine=='whisper' else recognize_wav)(wav,model)
         elapsed=time.monotonic()-t
         reports=[]
         for label,scale,offset in [("aligned",1.,0.),("early",1.,2.),("late",1.,-2.),("drift",.96,1.3)]:
@@ -51,7 +51,7 @@ def run(model):
             fit=estimate(corrupted,words)
             error=max(abs(fit.map(c.start)-t.start) for c,t in zip(corrupted,truth))
             reports.append({"case":label,"status":fit.status,"anchors":fit.anchors,"inliers":fit.inliers,"max_start_error_seconds":round(error,3),"scale":fit.scale,"offset":fit.offset})
-        print(json.dumps({"recognition_seconds":round(elapsed,2),"recognized_words":len(words),"audio_seconds":190,"cases":reports},indent=2))
+        print(json.dumps({"engine":engine,"matched_anchor_pairs":anchors(truth,words),"recognized_transcript":" ".join(w.text for w in words),"recognition_seconds":round(elapsed,2),"recognized_words":len(words),"audio_seconds":190,"cases":reports},indent=2))
         # Never report a success based solely on an inferred fit.
         assert reports[0]["status"]=="already-aligned", reports[0]
         for result in reports[1:]:
@@ -60,4 +60,6 @@ def run(model):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("model")
-    run(p.parse_args().model)
+    p.add_argument("--engine", choices=["vosk","whisper"], default="vosk")
+    args=p.parse_args()
+    run(args.model,args.engine)

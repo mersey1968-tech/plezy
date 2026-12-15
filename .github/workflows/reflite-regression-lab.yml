@@ -89,7 +89,8 @@ jobs:
           set -eo pipefail
           mkdir -p lab-reports
           (cd tools/subtitle_sync_lab && python3 -m unittest -v test_align.py) 2>&1 | tee lab-reports/subtitle-alignment.txt
-      - name: Decode actual spoken audio with offline speech recognition
+      - name: Measure Vosk baseline (known insufficient anchor yield)
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -102,6 +103,13 @@ jobs:
           curl --fail --retry 2 -sSL https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip -o "$RUNNER_TEMP/asr-model.zip"
           unzip -q "$RUNNER_TEMP/asr-model.zip" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/asr/bin/python" tools/subtitle_sync_lab/speech_benchmark.py "$RUNNER_TEMP/vosk-model-small-en-us-0.15" | tee lab-reports/subtitle-speech.json
+      - name: Benchmark stronger unprompted Whisper recognition against identical ground truth
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/whisper"
+          "$RUNNER_TEMP/whisper/bin/pip" install 'faster-whisper==1.2.1'
+          "$RUNNER_TEMP/whisper/bin/python" tools/subtitle_sync_lab/speech_benchmark.py base.en --engine whisper | tee lab-reports/subtitle-whisper.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
