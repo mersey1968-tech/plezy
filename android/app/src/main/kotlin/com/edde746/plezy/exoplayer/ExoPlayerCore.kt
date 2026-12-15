@@ -440,21 +440,56 @@ class ExoPlayerCore(private val activity: Activity) :
   }
   @Volatile private var filmCadenceTrace = FilmCadenceTrace()
   private var lastFilmCadenceReportMs = 0L
+  private var filmTestLastTickMs = 0L
+  private var filmTestPlayingMs = 0L
+  private var filmTestShown = false
 
   private fun resetFilmCadenceTrace() {
     filmCadenceTrace = FilmCadenceTrace()
     lastFilmCadenceReportMs = 0L
+    filmTestLastTickMs = 0L
+    filmTestPlayingMs = 0L
+    filmTestShown = false
   }
 
   private fun reportFilmCadence(player: ExoPlayer) {
-    if (!player.isPlaying) return
+    if (!player.isPlaying) {
+      filmTestLastTickMs = 0L
+      return
+    }
     val fps = player.videoFormat?.frameRate?.takeIf { it > 1f && it.isFinite() }
       ?: contentFrameRate.takeIf { it > 1f && it.isFinite() }
       ?: detectedFrameRate
     val periodNs = diagnosticCadencePeriodNs(fps)
-    if (periodNs == 0L) return
+    if (periodNs == 0L) {
+      filmTestLastTickMs = 0L
+      return
+    }
     shiningView?.configureFilmPresentationProbe(periodNs)
     val now = android.os.SystemClock.uptimeMillis()
+    if (filmTestLastTickMs != 0L) {
+      val delta = now - filmTestLastTickMs
+      if (delta in 1L..1000L) filmTestPlayingMs += delta
+    }
+    filmTestLastTickMs = now
+    // Test-only: show one report after two minutes of playback. Never overlay
+    // a measurement window or pause, seek, or modify the output pipeline.
+    if (!filmTestShown && filmTestPlayingMs >= 120_000L &&
+        !activity.isFinishing && !activity.isDestroyed &&
+        activity.hasWindowFocus() && !activity.isInPictureInPictureMode) {
+      filmTestShown = true
+      val mode = activity.window.decorView.display?.mode
+      val report = "Source: $fps fps | display: ${mode?.refreshRate} Hz\n" +
+        "Path: $shiningStatus\n" +
+        "Decoder rendered/dropped: ${player.videoDecoderCounters?.renderedOutputBufferCount}/${player.videoDecoderCounters?.droppedBufferCount}\n\n" +
+        filmCadenceTrace.report + "\n\n" +
+        (shiningView?.filmPresentationReport() ?: "Native presentation timestamps not available")
+      android.app.AlertDialog.Builder(activity)
+        .setTitle("AFR measurement — 120 seconds")
+        .setMessage(report)
+        .setPositiveButton("Close", null)
+        .show()
+    }
     if (lastFilmCadenceReportMs == 0L) {
       lastFilmCadenceReportMs = now
       return
@@ -4469,6 +4504,7 @@ class ExoPlayerCore(private val activity: Activity) :
     }
     mgr.setVideoFrameRate(fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight, matchResolution && !shiningEligible(currentVideoFormat)) { switched ->
       shiningView?.resetDisplayTiming()
+      if (switched) resetFilmCadenceTrace()
       onComplete(switched)
     }
   }
