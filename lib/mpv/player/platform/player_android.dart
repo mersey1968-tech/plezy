@@ -568,6 +568,17 @@ class PlayerAndroid extends PlayerBase {
     return result ?? false;
   }
 
+  Future<Map<String, dynamic>> getUhdOutputState({required bool matchRate, bool beforeOpen = false}) async {
+    if (disposed || !initialized) return {};
+    final result = await invoke<Map>('getUhdOutputState', {'matchRate': matchRate, 'beforeOpen': beforeOpen});
+    return result == null ? {} : Map<String, dynamic>.from(result);
+  }
+
+  Future<void> recheckEncodedAudioAfterDisplaySwitch() async {
+    if (disposed || !initialized) return;
+    await invoke('recheckEncodedAudioAfterDisplaySwitch');
+  }
+
   @override
   Future<void> clearVideoFrameRate() async {
     if (disposed || !initialized) return;

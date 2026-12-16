@@ -19,6 +19,8 @@ void main() {
   test('UHD guard recognizes full-raster and cropped 4K, not FHD or an unknown size', () {
     expect(const PlayerOutputFormat(fps: 23.976, width: 3840, height: 2160).isUhd, isTrue);
     expect(const PlayerOutputFormat(fps: 24, width: 3840, height: 1600).isUhd, isTrue);
+    expect(const PlayerOutputFormat(fps: 24, width: 3832, height: 1600).isUhd, isTrue);
+    expect(const PlayerOutputFormat(fps: 24, width: 2560, height: 1440).isUhd, isFalse);
     expect(const PlayerOutputFormat(fps: null, width: 4096, height: 2160).isUhd, isTrue);
     expect(const PlayerOutputFormat(fps: 23.976, width: 1920, height: 1080).isUhd, isFalse);
     expect(const PlayerOutputFormat(fps: null, width: 0, height: 0).isUhd, isFalse);

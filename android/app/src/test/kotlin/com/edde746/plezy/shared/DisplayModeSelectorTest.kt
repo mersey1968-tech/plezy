@@ -135,6 +135,25 @@ class DisplayModeSelectorTest {
       videoWidth = 3840, videoHeight = 2160)?.mode)
   }
 
+  @Test
+  fun nearUhdCropsAreProtectedWithoutTreatingQhdAsUhd() {
+    assertEquals(uhd24, select(23.976f, current = fhd24, videoWidth = 3832, videoHeight = 1600)?.mode)
+    assertEquals(false, DisplayModeSelector.isUhdSource(2560, 1440))
+    assertEquals(true, DisplayModeSelector.isUhdSource(3600, 1500))
+  }
+
+  @Test
+  fun preciseFractionalTargetRejectsIntegerAlternateButAcceptsPreciseMultiple() {
+    val target = DisplayModeSelector.ModeInfo(10, 3840, 2160, 23.976f)
+    val integer = DisplayModeSelector.ModeInfo(11, 3840, 2160, 24f)
+    val equivalent = DisplayModeSelector.ModeInfo(12, 3840, 2160, 47.952f)
+    assertEquals(false, DisplayModeSelector.isEquivalentConfirmation(23.976f, target, integer))
+    assertEquals(true, DisplayModeSelector.isEquivalentConfirmation(23.976f, target, equivalent))
+    val target60 = DisplayModeSelector.ModeInfo(13, 3840, 2160, 59.94f)
+    val integer60 = DisplayModeSelector.ModeInfo(14, 3840, 2160, 60f)
+    assertEquals(false, DisplayModeSelector.isEquivalentConfirmation(29.97f, target60, integer60))
+  }
+
   // --- Cadence-only policy (matchResolution off): pre-existing behaviour ---
 
   @Test

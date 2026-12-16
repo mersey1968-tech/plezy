@@ -37,6 +37,7 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
     required String reason,
     Duration? refreshPosition,
     bool refreshDecoder = true,
+    bool recheckEncodedAudio = false,
   }) async {
     _frameRate.applied = true;
     final durationMs = currentPlayer.state.duration.inMilliseconds;
@@ -48,6 +49,15 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       videoWidth: target.width,
       videoHeight: target.height,
     );
+    if (didSwitch && recheckEncodedAudio && mounted && player == currentPlayer && currentPlayer is PlayerAndroid) {
+      // A late UHD mode change may reset the AVR link. Re-select only the
+      // audio renderer before playback resumes; no picture pipeline change.
+      try {
+        await currentPlayer.recheckEncodedAudioAfterDisplaySwitch();
+      } catch (e) {
+        appLogger.w('Encoded audio recheck after display switch failed', error: e);
+      }
+    }
     if (didSwitch && refreshDecoder && mounted && player == currentPlayer) {
       await _refreshAndroidMpvDecoderAfterFrameRateSwitch(reason: reason, targetPosition: refreshPosition);
     }
@@ -141,31 +151,43 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
     final matchingPlayer = player;
     if (matchingPlayer == null || !Platform.isAndroid) return;
     final checkUhd = matchingPlayer is PlayerAndroid && PlatformDetector.isTVDevice();
+    final generation = _transitionGate.generation;
+    bool isCurrent() => _isCurrentPlaybackGeneration(generation, matchingPlayer);
     if (_frameRate.applied && (!checkUhd || _frameRate.uhdRecoveryAttempted)) return;
 
     try {
       final settingsService = await SettingsService.getInstance();
-      if (!mounted || player != matchingPlayer) return;
+      if (!isCurrent()) return;
       var repairingUhd = false;
+      PlayerOutputFormat? checkedOutput;
       if (_frameRate.applied) {
-        // Pre-open matching may have lacked source dimensions, or Android
-        // may have ignored the requested mode. Do not re-negotiate an
-        // already-correct UHD mode; attempt at most one corrective switch.
-        final stats = await matchingPlayer.getStats();
-        if (!mounted || player != matchingPlayer) return;
+        // Native policy uses the actual supported modes, including precise
+        // fractional-rate matches. No duplicated selector in Dart.
+        if (matchingPlayer is! PlayerAndroid) return;
+        final matchRate = settingsService.read(SettingsService.matchContentFrameRate);
+        final stats = await matchingPlayer.getUhdOutputState(matchRate: matchRate);
+        if (!isCurrent() || _frameRate.uhdRecoveryAttempted) return;
+        if (!stats.containsKey('correctionNeeded')) return;
         final width = (stats['videoWidth'] as num?)?.toInt() ?? 0;
         final height = (stats['videoHeight'] as num?)?.toInt() ?? 0;
-        final displayWidth = (stats['displayModeWidth'] as num?)?.toInt() ?? 0;
-        final displayHeight = (stats['displayModeHeight'] as num?)?.toInt() ?? 0;
-        if (!PlayerOutputFormat.isUhdSource(width, height) ||
-            displayWidth <= 0 || displayHeight <= 0 ||
-            (displayWidth >= 3840 && displayHeight >= 2160)) return;
+        final fps = (stats['videoFps'] as num?)?.toDouble();
+        if ((width <= 0 || height <= 0 ||
+            (PlayerOutputFormat.isUhdSource(width, height) && matchRate && fps == null)) &&
+            _frameRate.retries < 4) {
+          _frameRate.retries++;
+          Future.delayed(const Duration(milliseconds: 500), () {
+            if (isCurrent()) _applyFrameRateMatching();
+          });
+          return;
+        }
+        if (!PlayerOutputFormat.isUhdSource(width, height) || stats['correctionNeeded'] != true) return;
         _frameRate.uhdRecoveryAttempted = true;
         repairingUhd = true;
-        appLogger.w('UHD output guard: decoded ${width}x$height, display ${displayWidth}x$displayHeight; correcting once');
+        checkedOutput = PlayerOutputFormat(fps: fps, width: width, height: height);
+        appLogger.w('UHD output guard: native mode check found a better mode; correcting once');
       }
-      final output = await PlayerOutputFormat.read(matchingPlayer);
-      if (!mounted || player != matchingPlayer) return;
+      final output = checkedOutput ?? await PlayerOutputFormat.read(matchingPlayer);
+      if (!isCurrent()) return;
 
       if (!repairingUhd && settingsService.read(SettingsService.matchContentFrameRate) && !output.hasFrameRate) {
         // ExoPlayer detects FPS from frame timestamps after ~8 rendered frames.
@@ -175,7 +197,7 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
         if (player!.detectsFpsAfterRender && _frameRate.retries < 10) {
           _frameRate.retries++;
           Future.delayed(const Duration(milliseconds: 500), () {
-            if (mounted && player != null) _applyFrameRateMatching();
+            if (isCurrent()) _applyFrameRateMatching();
           });
           return;
         }
@@ -183,6 +205,7 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       _frameRate.retries = 0;
       final target = _displayTargetFor(settingsService, output);
       if (target == null) return;
+      if (checkUhd && output.isUhd) _frameRate.uhdRecoveryAttempted = true;
 
       // Pause so the playback clock doesn't advance while the TV renegotiates
       // HDMI. The native setVideoFrameRate call awaits the real display
@@ -194,14 +217,17 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       } catch (e) {
         appLogger.w('Failed to pause before display mode switch', error: e);
       }
-      await _switchDisplayToTarget(
-        currentPlayer: currentPlayer,
-        settingsService: settingsService,
-        target: target,
-        reason: 'post-first-frame display switch',
-      );
-      if (mounted && player == currentPlayer) {
-        await _playWithPlaybackIntent(currentPlayer);
+      try {
+        if (!isCurrent()) return;
+        await _switchDisplayToTarget(
+          currentPlayer: currentPlayer,
+          settingsService: settingsService,
+          target: target,
+          reason: 'post-first-frame display switch',
+          recheckEncodedAudio: checkUhd && output.isUhd,
+        );
+      } finally {
+        if (isCurrent()) await _playWithPlaybackIntent(currentPlayer);
       }
     } catch (e) {
       appLogger.w('Failed to apply frame rate matching', error: e);

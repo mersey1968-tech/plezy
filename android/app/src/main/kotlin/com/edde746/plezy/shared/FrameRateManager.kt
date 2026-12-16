@@ -34,6 +34,8 @@ class FrameRateManager(
   private var currentVideoHeight: Int = 0
   private var currentMatchResolution: Boolean = false
   private var displayListener: DisplayManager.DisplayListener? = null
+  private var uhdObserver: DisplayManager.DisplayListener? = null
+  private var lastObservedUhdModeId: Int? = null
   private var pendingSettleRunnable: Runnable? = null
   private var watchdogRunnable: Runnable? = null
   private var pendingCompletion: ((switched: Boolean) -> Unit)? = null
@@ -72,6 +74,7 @@ class FrameRateManager(
     // A new session's switch must not be clobbered by a still-pending
     // deferred restore from the previous session's teardown.
     cancelPendingRestore()
+    stopUhdObserver()
     currentVideoFps = fps
     currentVideoWidth = videoWidth
     currentVideoHeight = videoHeight
@@ -91,6 +94,7 @@ class FrameRateManager(
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       setDisplayMode(fps, extraDelayMs, onComplete)
+      if (DisplayModeSelector.isUhdSource(videoWidth, videoHeight)) startUhdObserver()
     } else {
       onComplete(false)
     }
@@ -102,6 +106,7 @@ class FrameRateManager(
   fun clearVideoFrameRate(hdrActive: Boolean = false) {
     PlayerDebugLog.d(TAG) { "clearVideoFrameRate(hdrActive=$hdrActive)" }
     currentVideoFps = 0f
+    stopUhdObserver()
     // Resolve any pending setVideoFrameRate future as "not switched" so
     // the Dart caller's await doesn't hang on player dispose.
     firePendingCompletion("clear", switched = false)
@@ -154,6 +159,7 @@ class FrameRateManager(
   fun releasePending() {
     PlayerDebugLog.d(TAG) { "releasePending" }
     currentVideoFps = 0f
+    stopUhdObserver()
     firePendingCompletion("release", switched = false)
   }
 
@@ -238,13 +244,58 @@ class FrameRateManager(
     val current = currentDisplayMode() ?: return false
     if (current.modeId == startModeId) return false
     if (current.modeId == targetModeId) return true
-    if (currentMatchResolution) {
-      val target = currentDisplay()?.supportedModes?.firstOrNull { it.modeId == targetModeId } ?: return false
-      if (current.physicalWidth != target.physicalWidth || current.physicalHeight != target.physicalHeight) {
-        return false
+    val target = currentDisplay()?.supportedModes?.firstOrNull { it.modeId == targetModeId } ?: return false
+    if (currentMatchResolution &&
+      (current.physicalWidth != target.physicalWidth || current.physicalHeight != target.physicalHeight)
+    ) return false
+    return DisplayModeSelector.isEquivalentConfirmation(fps, target.toModeInfo(), current.toModeInfo())
+  }
+
+  /** Read-only, no HDMI request. The same selector decides whether repair
+   * would improve UHD output; unavailable UHD modes never trigger a retry. */
+  fun uhdCorrectionNeeded(fps: Float, width: Int, height: Int): Boolean? {
+    if (!DisplayModeSelector.isUhdSource(width, height)) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+    val display = currentDisplay() ?: return null
+    val current = display.mode.toModeInfo()
+    val supported = display.supportedModes ?: return null
+    val target = DisplayModeSelector.findBestMode(fps, current, supported.map { it.toModeInfo() }, width, height, true)?.mode
+      ?: return false
+    if (target.width < 3840 || target.height < 2160 || target.modeId == current.modeId) return false
+    if (target.width == current.width && target.height == current.height &&
+      (if (fps > 0f) DisplayModeSelector.isEquivalentConfirmation(fps, target, current)
+        else kotlin.math.abs(target.refreshRate - current.refreshRate) < 0.005f)
+    ) return false
+    return true
+  }
+
+  fun pendingUhdCorrectionNeeded(): Boolean? = uhdCorrectionNeeded(currentVideoFps, currentVideoWidth, currentVideoHeight)
+
+  // Passive observation after startup: log a changed/incorrect raster once
+  // per display event. Never disturb a playing movie with repeated switches.
+  private fun startUhdObserver() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    lastObservedUhdModeId = currentDisplayMode()?.modeId
+    uhdObserver = object : DisplayManager.DisplayListener {
+      override fun onDisplayAdded(displayId: Int) = Unit
+      override fun onDisplayRemoved(displayId: Int) = Unit
+      override fun onDisplayChanged(displayId: Int) {
+        if (displayId != (currentDisplay()?.displayId ?: Display.DEFAULT_DISPLAY)) return
+        val mode = currentDisplayMode() ?: return
+        if (mode.modeId == lastObservedUhdModeId) return
+        lastObservedUhdModeId = mode.modeId
+        if (pendingCompletion == null && pendingUhdCorrectionNeeded() == true) {
+          log("UHD output changed after startup: ${describeMode(mode)}; no automatic repeated HDMI switch")
+        }
       }
     }
-    return DisplayModeSelector.matchRefreshRate(current.refreshRate, fps) != null
+    getDisplayManager().registerDisplayListener(uhdObserver, handler)
+  }
+
+  private fun stopUhdObserver() {
+    uhdObserver?.let { getDisplayManager().unregisterDisplayListener(it) }
+    uhdObserver = null
+    lastObservedUhdModeId = null
   }
 
   private fun currentModeDescription(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

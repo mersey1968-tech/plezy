@@ -27,6 +27,7 @@ class _FrameRateStartupPlan {
   final int width;
   final int height;
   bool preOpenExoHandled = false;
+  bool uhdRecoveryAttempted = false;
   bool needsPostOpenSwitch = false;
 
   /// Open paused; once the first frame is shown, negotiate the display from
@@ -334,12 +335,36 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           videoHeight: plan.height,
         );
         if (!mounted || player != currentPlayer) return null;
+        // A request can time out without landing. If Android exposes the
+        // desired UHD mode, make the single recovery attempt BEFORE opening
+        // AudioTrack or the video decoder, never at the expense of continuity.
+        if (!didSwitch && currentPlayer is PlayerAndroid && PlatformDetector.isTVDevice() &&
+            PlayerOutputFormat.isUhdSource(plan.width, plan.height)) {
+          final stats = await currentPlayer.getUhdOutputState(
+            matchRate: settingsService.read(SettingsService.matchContentFrameRate),
+            beforeOpen: true,
+          );
+          if (!mounted || player != currentPlayer) return null;
+          if (stats['pendingUhdCorrectionNeeded'] == true) {
+            plan.uhdRecoveryAttempted = true;
+            await _switchDisplayFrameRateForOpen(
+              player: currentPlayer,
+              settingsService: settingsService,
+              fps: plan.fps ?? 0,
+              durationMs: durationMs,
+              videoWidth: plan.width,
+              videoHeight: plan.height,
+            );
+            if (!mounted || player != currentPlayer) return null;
+          }
+        }
         plan.preOpenExoHandled = true;
         appLogger.d('Frame rate matching: pre-open ExoPlayer switch complete (switched=$didSwitch)');
       } catch (e) {
         appLogger.w('Failed to apply pre-open ExoPlayer frame rate matching', error: e);
-        plan.needsPostOpenSwitch = true;
-        plan.preOpenExoHandled = false;
+        // An attempted UHD repair is the only retry for this title.
+        plan.needsPostOpenSwitch = !plan.uhdRecoveryAttempted;
+        plan.preOpenExoHandled = plan.uhdRecoveryAttempted;
       }
     }
 
@@ -1114,6 +1139,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       // Reset first frame flag and frame rate retry counter for new video
       if (clearFirstFrameForOpen) _firstFrame.resetUiForOpen();
       _frameRate.resetForNewItem();
+      _frameRate.uhdRecoveryAttempted = frameRatePlan.uhdRecoveryAttempted;
       if (frameRatePlan.countsAsApplied) {
         _frameRate.applied = true;
       }

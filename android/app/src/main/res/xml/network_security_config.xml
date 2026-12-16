@@ -23,7 +23,7 @@
          behaviour. Every hard-coded https:// host in lib/ must appear here
          and in CertificateTrust.fixedEndpointDomains. Pinned by
          test/android/network_security_config_test.dart. -->
-    <domain-config>
+    <domain-config cleartextTrafficPermitted="false">
         <!-- plex.tv, clients.plex.tv, app.plex.tv, discover.provider.plex.tv,
              epg.provider.plex.tv (lib/services/plex_auth_service.dart:53-54,167,
              lib/services/plex_discover_client.dart:57,

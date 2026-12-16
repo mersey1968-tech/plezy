@@ -29,7 +29,7 @@ class PlayerOutputFormat {
   bool get isUhd => isUhdSource(width, height);
 
   static bool isUhdSource(int width, int height) =>
-      width > 0 && width <= 4096 && height > 0 && height <= 2160 && (width >= 3840 || height >= 2160);
+      width > 0 && width <= 4096 && height > 0 && height <= 2160 && (width >= 3600 || height >= 2160);
 
   /// `container-fps`, doubled while the stream is presented one frame per
   /// field, so 29.97i is presented at 59.94 fps and an exact 29.97 Hz mode

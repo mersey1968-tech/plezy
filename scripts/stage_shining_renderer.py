@@ -54,6 +54,22 @@ for name in files:
     data = p.read_bytes()
     print(name, hashlib.sha256(data).hexdigest(), flush=True)
     shutil.copyfile(p, out / name)
+# The B54 signed-motion calibration is now part of the reproducible
+# source build, not an out-of-band DEX mutation. GLSL whitespace is immaterial.
+for name in ("Temporal720.kt", "Temporal1080.kt"):
+    p = out / name
+    text = p.read_text()
+    pairs = (
+        ("color=vec4(d+refine,confidence,1.);",
+         "color=vec4(((d+refine)*170.+512.)/1023.,confidence,1.);"),
+        ("vec3 m=texture(flow,uv).rgb;vec2 q=uv+m.xy*pt;",
+         "vec3 m=texture(flow,uv).rgb;m.xy=(m.xy*1023.-512.)/170.;vec2 q=uv+m.xy*pt;"),
+    )
+    for old, new in pairs:
+        assert text.count(old) == 1, (name, old, text.count(old))
+        text = text.replace(old, new, 1)
+    p.write_text(text)
+    print("B54 calibrated signed motion staged:", name, hashlib.sha256(p.read_bytes()).hexdigest(), flush=True)
 # JNI symbol names rely on the original class package. Keep that name intact
 # through R8. This annotation does not change the rendering math.
 p = out / "ReferenceScalerView.kt"

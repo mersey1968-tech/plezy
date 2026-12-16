@@ -173,6 +173,35 @@ class FrameRateManagerSwitchTest {
   }
 
   @Test
+  fun uhdConfirmationRejectsInteger24AndCorrectionUsesNativeSelector() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val uhd23976 = mode(3, 3840, 2160, 23.976f)
+    val uhd24 = mode(4, 3840, 2160, 24f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976, uhd23976, uhd24)
+    val manager = buildManager(activity)
+    assertEquals(true, manager.uhdCorrectionNeeded(23.976f, 3840, 1600))
+    manager.setVideoFrameRate(23.976f, 0, 0, 3840, 1600, false) { completions += it }
+    assertEquals(uhd23976.modeId, activity.window.attributes.preferredDisplayModeId)
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd24.modeId, hz60, hz23976, uhd23976, uhd24)
+    idle(2500)
+    assertEquals(emptyList<Boolean>(), completions)
+    assertEquals(true, manager.uhdCorrectionNeeded(23.976f, 3840, 1600))
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd23976.modeId, hz60, hz23976, uhd23976, uhd24)
+    idle(2100)
+    assertEquals(listOf(true), completions)
+    assertEquals(false, manager.uhdCorrectionNeeded(23.976f, 3840, 1600))
+    manager.clearVideoFrameRate()
+  }
+
+  @Test
+  fun noUhdModeMeansNoRedundantCorrectionRequest() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)
+    val manager = buildManager(activity)
+    assertEquals(false, manager.uhdCorrectionNeeded(23.976f, 3840, 2160))
+  }
+
+  @Test
   fun aPanelWithoutAnIntegerMultipleSwitchesToTheBestCadence() {
     // A 90/60 Hz phone panel with 23.976 fps content: no rate divides it, so
     // the shortest repeating pulldown wins — 60 Hz's 3:2 over 90 Hz's 4,4,4,3.

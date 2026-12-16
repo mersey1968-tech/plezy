@@ -258,6 +258,11 @@ class ExoPlayerPlugin :
       "setVisible" -> handleSetVisible(call, result)
       "updateFrame" -> handleUpdateFrame(result)
       "setVideoFrameRate" -> handleSetVideoFrameRate(call, result)
+      "recheckEncodedAudioAfterDisplaySwitch" -> runOnMain {
+        val core = if (usingMpvFallback) null else playerCore
+        if (core == null) result.success(null)
+        else core.recheckEncodedAudioAfterDisplaySwitch { result.success(null) }
+      }
       "clearVideoFrameRate" -> handleClearVideoFrameRate(result)
       "requestAudioFocus" -> handleRequestAudioFocus(result)
       "abandonAudioFocus" -> handleAbandonAudioFocus(result)
@@ -269,6 +274,11 @@ class ExoPlayerPlugin :
         }
       )
       "getStats" -> handleGetStats(result)
+      "getUhdOutputState" -> runOnMain {
+        val matchRate = call.argument<Boolean>("matchRate") ?: false
+        val beforeOpen = call.argument<Boolean>("beforeOpen") ?: false
+        result.success(if (usingMpvFallback) emptyMap<String, Any?>() else playerCore?.getUhdOutputState(matchRate, beforeOpen) ?: emptyMap<String, Any?>())
+      }
       "getPlayerType" -> result.success(if (usingMpvFallback) "mpv" else "exoplayer")
       "setSubtitleStyle" -> handleSetSubtitleStyle(call, result)
       "setBoxFitMode" -> handleSetBoxFitMode(call, result)

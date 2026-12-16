@@ -207,7 +207,18 @@ object DisplayModeSelector {
 
   /** True for UHD and DCI-4K sources, including cropped cinema transfers. */
   fun isUhdSource(width: Int, height: Int): Boolean =
-    width in 1..4096 && height in 1..2160 && (width >= 3840 || height >= 2160)
+    width in 1..4096 && height in 1..2160 && (width >= 3600 || height >= 2160)
+
+  /**
+   * An alternate Android mode may have the same cadence, but must not
+   * turn a precise fractional rate into a neighboring integer rate.
+   * Allow integer multiples with equal normalized precision.
+   */
+  fun isEquivalentConfirmation(fps: Float, target: ModeInfo, actual: ModeInfo): Boolean {
+    val landed = matchRefreshRate(actual.refreshRate, fps) ?: return false
+    val wanted = matchRefreshRate(target.refreshRate, fps) ?: return true
+    return landed.error / landed.multiple <= wanted.error / wanted.multiple + PRECISE_RATE_ERROR
+  }
 
   /**
    * Pick the display mode for the video, or null when no switch target exists.
@@ -279,7 +290,9 @@ object DisplayModeSelector {
     // stay as close to the current refresh rate as possible so the switch
     // renegotiates only what it has to.
     val fallback = bucket.minWithOrNull(
-      compareBy<ModeInfo> { abs(it.refreshRate - currentMode.refreshRate) }.thenByDescending { it.refreshRate }
+      compareBy<ModeInfo> { abs(it.refreshRate - currentMode.refreshRate) }
+        .thenBy { it.modeId != currentMode.modeId }
+        .thenByDescending { it.refreshRate }
     )
     return fallback?.let { Selection(it, "resolution only") }
   }

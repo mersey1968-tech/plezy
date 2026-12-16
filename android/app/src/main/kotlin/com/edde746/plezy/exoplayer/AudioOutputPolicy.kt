@@ -29,6 +29,19 @@ internal fun isPassthroughAudioMimeType(mimeType: String): Boolean = when (mimeT
   else -> false
 }
 
+/** Strict bitstream preference for the Shield cinema path; do not forbid
+ * PCM for sources that cannot be passed through (AAC, FLAC, etc.) or override
+ * a user's explicit downmix/normalization choice. */
+internal fun requiresShieldBitstream(
+  manufacturer: String,
+  model: String,
+  mimeType: String?,
+  passthrough: Boolean,
+  normalization: Boolean,
+  downmix: Boolean
+): Boolean = (manufacturer.equals("NVIDIA", ignoreCase = true) || model.contains("SHIELD", ignoreCase = true)) &&
+  passthrough && !normalization && !downmix && mimeType != null && isPassthroughAudioMimeType(mimeType)
+
 internal fun shouldBlockDirectOutputForPassthrough(mimeType: String, audioPassthroughEnabled: Boolean): Boolean = !audioPassthroughEnabled && isPassthroughAudioMimeType(mimeType)
 
 /**

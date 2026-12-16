@@ -67,6 +67,7 @@ void main() {
     }
 
     final firstPartyConfig = domainConfigs.single;
+    expect(firstPartyConfig.getAttribute('cleartextTrafficPermitted'), 'false');
     final domains = firstPartyConfig.findElements('domain').toList();
     expect(domains.map((domain) => domain.innerText.trim()).toSet(), unorderedEquals(_expectedDomains));
     expect(

@@ -11,6 +11,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AudioOutputPolicyTest {
+  @Test
+  fun shieldPassthroughNeverIntentionallyFallsBackToPcmForEncodedSurround() {
+    for (mime in listOf("audio/true-hd", "audio/vnd.dts.hd", "audio/eac3-joc", "audio/ac3")) {
+      assertEquals(true, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", mime, true, false, false))
+      assertEquals(false, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", mime, false, false, false))
+      assertEquals(false, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", mime, true, true, false))
+      assertEquals(false, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", mime, true, false, true))
+      assertEquals(false, requiresShieldBitstream("Other", "Other TV", mime, true, false, false))
+    }
+    assertEquals(false, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", "audio/mp4a-latm", true, false, false))
+    assertEquals(false, requiresShieldBitstream("NVIDIA", "SHIELD Android TV", null, true, false, false))
+  }
+
 
   @Test
   fun passthroughDisabledBlocksBitstreamFormats() {

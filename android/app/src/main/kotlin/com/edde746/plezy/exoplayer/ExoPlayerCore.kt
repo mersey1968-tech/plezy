@@ -267,6 +267,7 @@ class ExoPlayerCore(private val activity: Activity) :
   private var audioDownmixNormalize: Boolean = true
   private val audioNormalization = AudioNormalizationEffect(::emitLog)
   private var pendingAudioRendererBounce: Boolean = false
+  private var pendingHdmiAudioRecheck: (() -> Unit)? = null
   private val audioBounceTimeout = Runnable { completeAudioRendererBounce("audio renderer bounce timeout") }
   private var lastSeekable: Boolean? = null
   private var forceSeekable: Boolean = false
@@ -1634,7 +1635,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // observed the disabled audio renderer — re-enable so selection re-queries
     // the sink's direct-output verdict.
     if (pendingAudioRendererBounce && tracks.groups.none { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }) {
-      completeAudioRendererBounce("audio-normalization (audio renderer back on)")
+      completeAudioRendererBounce("audio renderer back on")
       return // skip processing the intermediate no-audio track list
     }
 
@@ -1931,12 +1932,18 @@ class ExoPlayerCore(private val activity: Activity) :
     val errorFormat = (error as? ExoPlaybackException)?.rendererFormat?.takeIf { format ->
       format.sampleMimeType?.startsWith("audio/") == true
     }
-    return recoverAudioOutputInPlace(
+    val strict = strictBitstreamRequired((selectedAudioFormat() ?: errorFormat)?.sampleMimeType)
+    val recovered = recoverAudioOutputInPlace(
       label = PlaybackException.getErrorCodeName(error.errorCode),
       reason = "${PlaybackException.getErrorCodeName(error.errorCode)}: ${error.message ?: causeChain.ifEmpty { "unknown" }}",
       fallbackFormat = errorFormat,
-      blockDirectOutput = true
+      blockDirectOutput = !strict
     )
+    if (!recovered && strict) {
+      emitPlaybackErrorOnce(currentMediaGeneration, "Bitstream output unavailable after retry; PCM fallback disabled")
+      return true
+    }
+    return recovered
   }
 
   /**
@@ -1962,9 +1969,11 @@ class ExoPlayerCore(private val activity: Activity) :
     }
 
     val recoveryFormat = selectedAudioFormat() ?: fallbackFormat
+    val strict = strictBitstreamRequired(recoveryFormat?.sampleMimeType)
     val actions = mutableListOf<String>()
 
-    if (blockDirectOutput) {
+    if (strict) actions.add("retry-encoded-output")
+    if (blockDirectOutput && !strict) {
       recoveryFormat?.sampleMimeType
         ?.takeIf { isEncodedAudioMimeType(it) }
         ?.let { mimeType ->
@@ -1973,7 +1982,7 @@ class ExoPlayerCore(private val activity: Activity) :
           }
         }
     }
-    if (!tunnelingDisabledForAudioRecovery) {
+    if (!strict && !tunnelingDisabledForAudioRecovery) {
       tunnelingDisabledForAudioRecovery = true
       actions.add("disable-tunneling")
     }
@@ -2019,6 +2028,11 @@ class ExoPlayerCore(private val activity: Activity) :
     PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED -> true
     else -> false
   }
+
+  private fun strictBitstreamRequired(mimeType: String?): Boolean = requiresShieldBitstream(
+    Build.MANUFACTURER, Build.MODEL, mimeType,
+    audioPassthroughEnabled, audioNormalizationEnabled, audioDownmixEnabled
+  )
 
   private fun isEncodedAudioMimeType(mimeType: String): Boolean = mimeType.startsWith("audio/") && mimeType != MimeTypes.AUDIO_RAW
 
@@ -3397,6 +3411,23 @@ class ExoPlayerCore(private val activity: Activity) :
       // but render silence (#1458). Generalizes the original TrueHD-only guard to every
       // codec the passthrough block (and #1289 normalization) can force-decode.
       val passthroughSrcMime = audioFormat?.sampleMimeType?.takeIf { isPassthroughAudioMimeType(it) }
+      if (strictBitstreamRequired(passthroughSrcMime) && isPcmEncoding(audioTrackConfig.encoding)) {
+        // Audio capabilities can temporarily flap during HDMI renegotiation.
+        // Do not silently settle for PCM: retry the encoded path, preserving
+        // position and play intent. Generation and config identity retire a
+        // queued retry after a new track or title replaces it.
+        val generation = mediaGenerationAt(eventTime) ?: currentMediaGeneration
+        handler.post {
+          if (disposing || generation != currentMediaGeneration ||
+            terminalErrorGeneration == generation || lastAudioTrackConfig !== audioTrackConfig ||
+            !strictBitstreamRequired(selectedAudioFormat()?.sampleMimeType)
+          ) return@post
+          if (!recoverAudioOutputInPlace("PCM fallback", "HDMI announced PCM instead of encoded output", audioFormat, false)) {
+            emitPlaybackErrorOnce(generation, "Bitstream output unavailable after retry; PCM fallback disabled")
+          }
+        }
+        return
+      }
       if (passthroughSrcMime != null) {
         if (audioTrackConfig.tunneling && isPcmEncoding(audioTrackConfig.encoding)) {
           if (!loggedDecodedPcmTunnelingGuard) {
@@ -3801,6 +3832,11 @@ class ExoPlayerCore(private val activity: Activity) :
       return
     }
 
+    if (sinkError != null && strictBitstreamRequired(selectedAudioFormat()?.sampleMimeType)) {
+      emitPlaybackErrorOnce(mediaGeneration, "Bitstream output unavailable after retry; PCM fallback disabled")
+      return
+    }
+
     // In-place recovery is spent. Hand over to the MPV backend, which has its own audio path,
     // rather than leaving the user on a spinner.
     val uri = currentMediaUri ?: return
@@ -3957,7 +3993,9 @@ class ExoPlayerCore(private val activity: Activity) :
     currentTunneledPlayback = false
     // audioNormalizationEnabled persists across opens (user-level state, like
     // tunnelingUserEnabled); only the in-flight bounce is abandoned.
+    val abandonedAudioBounce = pendingAudioRendererBounce
     pendingAudioRendererBounce = false
+    finishHdmiAudioRecheck()
     AndroidRuntimeDiagnostics.clearPlayback(activity)
     persistRuntimePlaybackDiagnostics()
     handler.removeCallbacks(audioBounceTimeout)
@@ -3968,7 +4006,8 @@ class ExoPlayerCore(private val activity: Activity) :
       forceSelector = true,
       clearAudioOverrides = true,
       clearTextOverrides = true,
-      textDisabled = true
+      textDisabled = true,
+      audioDisabled = if (abandonedAudioBounce) false else null
     )
     emitSeekable(false, force = true)
 
@@ -4128,6 +4167,27 @@ class ExoPlayerCore(private val activity: Activity) :
     pendingAudioRendererBounce = false
     handler.removeCallbacks(audioBounceTimeout)
     applyTrackSelectorPolicy(reason = reason, audioDisabled = false)
+    finishHdmiAudioRecheck()
+  }
+
+  private fun finishHdmiAudioRecheck() {
+    val completion = pendingHdmiAudioRecheck
+    pendingHdmiAudioRecheck = null
+    completion?.invoke()
+  }
+
+  /** One renderer-only re-selection after a real late UHD HDMI switch.
+   * The existing two-phase bounce avoids reopening a UHD/HDR video decoder. */
+  fun recheckEncodedAudioAfterDisplaySwitch(onComplete: () -> Unit) {
+    if (disposing || exoPlayer == null ||
+      !strictBitstreamRequired(selectedAudioFormat()?.sampleMimeType)
+    ) {
+      onComplete()
+      return
+    }
+    finishHdmiAudioRecheck()
+    pendingHdmiAudioRecheck = onComplete
+    startAudioRendererBounce("late UHD HDMI switch")
   }
 
   fun setSubtitleDelay(seconds: Double) {
@@ -4620,6 +4680,24 @@ class ExoPlayerCore(private val activity: Activity) :
     return if (kotlin.math.abs(nearest - fps) < 0.5) nearest.toFloat() else fps.toFloat()
   }
 
+  // A cheap, on-demand check: never recalculate the mode list for the
+  // ordinary playback statistics or every property request.
+  fun getUhdOutputState(matchRate: Boolean, beforeOpen: Boolean): Map<String, Any?> {
+    val manager = frameRateManager
+    if (beforeOpen) return mapOf("pendingUhdCorrectionNeeded" to manager?.pendingUhdCorrectionNeeded())
+    val format = exoPlayer?.videoFormat
+    val width = format?.width ?: 0
+    val height = format?.height ?: 0
+    val fps = format?.frameRate?.takeIf { it > 0 } ?: detectedFrameRate.takeIf { it > 0 }
+      ?: contentFrameRate.takeIf { it > 0 }
+    return mapOf(
+      "videoWidth" to width,
+      "videoHeight" to height,
+      "videoFps" to fps,
+      "correctionNeeded" to manager?.uhdCorrectionNeeded(if (matchRate) fps ?: 0f else 0f, width, height)
+    )
+  }
+
   // Stats
 
   fun getStats(): Map<String, Any?> {
@@ -4826,6 +4904,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
     audioNormalization.release()
     pendingAudioRendererBounce = false
+    finishHdmiAudioRecheck()
 
     decoderInitName = null
     hasRenderedVideoFrameForMedia = false
