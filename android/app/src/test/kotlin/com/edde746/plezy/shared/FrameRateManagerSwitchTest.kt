@@ -194,6 +194,36 @@ class FrameRateManagerSwitchTest {
   }
 
   @Test
+  fun confirmedUhdPreopenRateIsNotSwitchedAgainForEarlyDecoderEstimate() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val uhd23976 = mode(3, 3840, 2160, 23.976f)
+    val uhd24 = mode(4, 3840, 2160, 24f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd23976.modeId, hz60, hz23976, uhd23976, uhd24)
+    val manager = buildManager(activity)
+    manager.setVideoFrameRate(23.976f, 0, 0, 3840, 2160, false) { completions += it }
+    assertEquals(listOf(false), completions)
+    assertEquals(true, manager.uhdCorrectionNeeded(24f, 3840, 2160))
+    assertEquals(false, manager.uhdCorrectionNeededAfterOpen(24f, 3840, 2160))
+
+    // Actual loss of the UHD raster is not hidden by the startup guard.
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz23976.modeId, hz60, hz23976, uhd23976, uhd24)
+    assertEquals(true, manager.uhdCorrectionNeededAfterOpen(23.976f, 3840, 2160))
+    manager.clearVideoFrameRate()
+  }
+
+  @Test
+  fun preopenWithoutRateHintStillAllowsDecodedUhdCadenceCorrection() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val uhd23976 = mode(3, 3840, 2160, 23.976f)
+    val uhd24 = mode(4, 3840, 2160, 24f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd24.modeId, hz60, hz23976, uhd23976, uhd24)
+    val manager = buildManager(activity)
+    manager.setVideoFrameRate(0f, 0, 0, 3840, 2160, false) { completions += it }
+    assertEquals(true, manager.uhdCorrectionNeededAfterOpen(23.976f, 3840, 2160))
+    manager.clearVideoFrameRate()
+  }
+
+  @Test
   fun noUhdModeMeansNoRedundantCorrectionRequest() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)

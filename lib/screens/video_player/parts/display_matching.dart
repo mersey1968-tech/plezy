@@ -181,10 +181,21 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
           return;
         }
         if (!PlayerOutputFormat.isUhdSource(width, height) || stats['correctionNeeded'] != true) return;
+        // HDR/DV entry can temporarily report the prior raster or refresh
+        // while HDMI settles. Only a persistent mismatch may initiate the
+        // one late correction; a confirmed pre-open route is never bounced.
+        await Future<void>.delayed(const Duration(milliseconds: 750));
+        if (!isCurrent() || _frameRate.uhdRecoveryAttempted) return;
+        final confirmed = await matchingPlayer.getUhdOutputState(matchRate: matchRate);
+        if (!isCurrent() || _frameRate.uhdRecoveryAttempted || confirmed['correctionNeeded'] != true) return;
+        final confirmedWidth = (confirmed['videoWidth'] as num?)?.toInt() ?? 0;
+        final confirmedHeight = (confirmed['videoHeight'] as num?)?.toInt() ?? 0;
+        final confirmedFps = (confirmed['videoFps'] as num?)?.toDouble();
+        if (!PlayerOutputFormat.isUhdSource(confirmedWidth, confirmedHeight)) return;
         _frameRate.uhdRecoveryAttempted = true;
         repairingUhd = true;
-        checkedOutput = PlayerOutputFormat(fps: fps, width: width, height: height);
-        appLogger.w('UHD output guard: native mode check found a better mode; correcting once');
+        checkedOutput = PlayerOutputFormat(fps: confirmedFps, width: confirmedWidth, height: confirmedHeight);
+        appLogger.w('UHD output guard: persistent native mode mismatch; correcting once');
       }
       final output = checkedOutput ?? await PlayerOutputFormat.read(matchingPlayer);
       if (!isCurrent()) return;

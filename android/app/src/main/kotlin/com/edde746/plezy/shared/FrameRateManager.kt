@@ -6,7 +6,9 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.view.Display
+import android.view.Window
 import android.view.WindowManager
+import java.util.WeakHashMap
 import androidx.annotation.RequiresApi
 
 class FrameRateManager(
@@ -27,6 +29,12 @@ class FrameRateManager(
     // player's surface teardown commits the HDR exit within ~50 ms of
     // dispose, so 400 ms covers it with margin even on a busy main thread.
     private const val HDR_EXIT_SETTLE_MS = 400L
+
+    // Main-thread, window-wide ownership. A deferred restore belongs to
+    // the window, not the disposed player core that originally requested it.
+    private val windowOwners = WeakHashMap<Window, Any>()
+    private val windowRestores = WeakHashMap<Window, Runnable>()
+    private val restoreHandler by lazy { Handler(android.os.Looper.getMainLooper()) }
   }
 
   private var currentVideoFps: Float = 0f
@@ -40,11 +48,8 @@ class FrameRateManager(
   private var watchdogRunnable: Runnable? = null
   private var pendingCompletion: ((switched: Boolean) -> Unit)? = null
 
-  // Owns the deferred HDR-exit restore. Deliberately NOT the shared player
-  // [handler]: core dispose clears that one wholesale, and the restore must
-  // survive player disposal or the display stays at the content rate.
-  private val restoreHandler = Handler(android.os.Looper.getMainLooper())
-  private var pendingRestoreRunnable: Runnable? = null
+  // An identity token does not hold the Activity or Window alive.
+  private val windowOwner = Any()
 
   private fun getDisplayManager(): DisplayManager = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
@@ -73,7 +78,7 @@ class FrameRateManager(
   ) {
     // A new session's switch must not be clobbered by a still-pending
     // deferred restore from the previous session's teardown.
-    cancelPendingRestore()
+    claimDisplayWindow()
     stopUhdObserver()
     currentVideoFps = fps
     currentVideoWidth = videoWidth
@@ -110,21 +115,35 @@ class FrameRateManager(
     // Resolve any pending setVideoFrameRate future as "not switched" so
     // the Dart caller's await doesn't hang on player dispose.
     firePendingCompletion("clear", switched = false)
-    cancelPendingRestore()
+    val window = activity.window ?: return
+    // An outgoing player may clear after a replacement has already claimed
+    // the same window. Its teardown must never reset the replacement's mode.
+    val owner = windowOwners[window]
+    if (owner != null && owner !== windowOwner) return
+    cancelPendingRestore(window)
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-    // Nothing to restore when no preferred mode was ever applied.
-    if ((activity.window?.attributes?.preferredDisplayModeId ?: 0) == 0) return
+    val preferredMode = window.attributes.preferredDisplayModeId
+    if (preferredMode == 0) {
+      windowOwners.remove(window)
+      return
+    }
     if (hdrActive) {
+      windowOwners[window] = windowOwner
       val restore = Runnable {
-        pendingRestoreRunnable = null
-        // PlayerDebugLog, not [log]: this fires after core dispose, when the
-        // Flutter-channel logger is already gone.
-        PlayerDebugLog.d(TAG) { "restoring default display mode after HDR exit" }
-        restorePreferredDisplayMode()
+        windowRestores.remove(window)
+        if (windowOwners[window] === windowOwner) {
+          windowOwners.remove(window)
+          // Do not overwrite a mode applied by another window-level client.
+          if (window.attributes.preferredDisplayModeId == preferredMode) {
+            PlayerDebugLog.d(TAG) { "restoring default display mode after HDR exit" }
+            restorePreferredDisplayMode()
+          }
+        }
       }
-      pendingRestoreRunnable = restore
+      windowRestores[window] = restore
       restoreHandler.postDelayed(restore, HDR_EXIT_SETTLE_MS)
     } else {
+      windowOwners.remove(window)
       restorePreferredDisplayMode()
     }
   }
@@ -146,9 +165,14 @@ class FrameRateManager(
     PlayerDebugLog.d(TAG) { "restorePreferredDisplayMode: applied, after currentMode=${currentModeDescription()}" }
   }
 
-  private fun cancelPendingRestore() {
-    pendingRestoreRunnable?.let { restoreHandler.removeCallbacks(it) }
-    pendingRestoreRunnable = null
+  private fun cancelPendingRestore(window: Window) {
+    windowRestores.remove(window)?.let { restoreHandler.removeCallbacks(it) }
+  }
+
+  private fun claimDisplayWindow() {
+    val window = activity.window ?: return
+    cancelPendingRestore(window)
+    windowOwners[window] = windowOwner
   }
 
   // Release pending callbacks/listener without restoring the display mode.
@@ -270,6 +294,21 @@ class FrameRateManager(
   }
 
   fun pendingUhdCorrectionNeeded(): Boolean? = uhdCorrectionNeeded(currentVideoFps, currentVideoWidth, currentVideoHeight)
+
+  /**
+   * Post-decode verification must not reopen HDMI on an already confirmed
+   * pre-open UHD rate merely because early decoder FPS differs from the
+   * source hint. A real raster mismatch, missing rate hint, or unconfirmed
+   * pre-open mode still uses the native selector.
+   */
+  fun uhdCorrectionNeededAfterOpen(fps: Float, width: Int, height: Int): Boolean? {
+    val current = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) currentDisplayMode() else null
+    if (DisplayModeSelector.isUhdSource(width, height) && current != null &&
+      current.physicalWidth >= 3840 && current.physicalHeight >= 2160 &&
+      currentVideoFps > 0f && uhdCorrectionNeeded(currentVideoFps, width, height) == false
+    ) return false
+    return uhdCorrectionNeeded(fps, width, height)
+  }
 
   // Passive observation after startup: log a changed/incorrect raster once
   // per display event. Never disturb a playing movie with repeated switches.

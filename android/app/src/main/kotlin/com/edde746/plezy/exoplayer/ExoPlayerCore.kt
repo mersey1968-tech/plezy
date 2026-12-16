@@ -4694,7 +4694,7 @@ class ExoPlayerCore(private val activity: Activity) :
       "videoWidth" to width,
       "videoHeight" to height,
       "videoFps" to fps,
-      "correctionNeeded" to manager?.uhdCorrectionNeeded(if (matchRate) fps ?: 0f else 0f, width, height)
+      "correctionNeeded" to manager?.uhdCorrectionNeededAfterOpen(if (matchRate) fps ?: 0f else 0f, width, height)
     )
   }
 

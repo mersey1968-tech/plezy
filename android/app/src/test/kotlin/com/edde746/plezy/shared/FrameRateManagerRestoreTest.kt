@@ -76,6 +76,34 @@ class FrameRateManagerRestoreTest {
   }
 
   @Test
+  fun replacementManagerCancelsOutgoingHdrRestore() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val outgoing = buildManager(activity)
+    val incoming = buildManager(activity)
+    applyPreferredMode(activity, 4)
+    outgoing.clearVideoFrameRate(hdrActive = true)
+    incoming.setVideoFrameRate(fps = 25f, videoDurationMs = 0L, extraDelayMs = 0L) { }
+    applyPreferredMode(activity, 7)
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+    assertEquals(7, preferredModeId(activity))
+  }
+
+  @Test
+  fun lateOutgoingClearCannotOverwriteReplacementMode() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val outgoing = buildManager(activity)
+    val incoming = buildManager(activity)
+    outgoing.setVideoFrameRate(fps = 23.976f, videoDurationMs = 0L, extraDelayMs = 0L) { }
+    incoming.setVideoFrameRate(fps = 25f, videoDurationMs = 0L, extraDelayMs = 0L) { }
+    applyPreferredMode(activity, 7)
+    outgoing.clearVideoFrameRate(hdrActive = true)
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+    assertEquals(7, preferredModeId(activity))
+    incoming.clearVideoFrameRate()
+    assertEquals(0, preferredModeId(activity))
+  }
+
+  @Test
   fun hdrClearWithNoAppliedModePostsNoRestore() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     val manager = buildManager(activity)
