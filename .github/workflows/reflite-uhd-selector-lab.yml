@@ -1,0 +1,42 @@
+name: UHD selector JVM-only validation
+on:
+  push:
+    branches: [reflite-b54-uhd-selector-lab]
+permissions:
+  contents: read
+jobs:
+  selection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Resolve the repository-pinned Kotlin compiler and JUnit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/uhd-lab
+          cat > /tmp/uhd-lab/pom.xml <<'EOF'
+          <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>reflite</groupId><artifactId>uhd-lab</artifactId><version>1</version>
+            <dependencies>
+              <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-compiler-embeddable</artifactId><version>2.4.10</version></dependency>
+              <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>2.4.10</version></dependency>
+              <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version></dependency>
+            </dependencies>
+          </project>
+          EOF
+          mvn -B -q -f /tmp/uhd-lab/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath -Dmdep.outputFile=/tmp/uhd-lab/classpath
+      - name: Compile exact production selector with existing and new matrix tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          CP="$(cat /tmp/uhd-lab/classpath)"
+          java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$CP" -jvm-target 17 -d /tmp/uhd-lab/classes android/app/src/main/kotlin/com/edde746/plezy/shared/DisplayModeSelector.kt android/app/src/test/kotlin/com/edde746/plezy/shared/DisplayModeSelectorTest.kt android/app/src/test/kotlin/com/edde746/plezy/shared/UhdSelectorMatrixTest.kt
+          java -cp "/tmp/uhd-lab/classes:$CP" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.shared.UhdSelectorMatrixTest
