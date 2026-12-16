@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-verified-sync]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified]
   workflow_dispatch:
 permissions:
   contents: read
@@ -97,31 +97,31 @@ jobs:
       - name: Resolve pinned dependencies
         run: flutter pub get --enforce-lockfile --no-example
       - name: Verify Play Version context menu priority
-        if: github.ref_name == 'reflite-b54-play-version-first' || (github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-verified-sync')
+        if: github.ref_name == 'reflite-b54-play-version-first' || (github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-carrier-verified')
         run: flutter test test/widgets/media_context_menu_test.dart --plain-name 'movie context menu prioritizes Play Version when multiple versions are available'
       - name: Verify UHD classification and display state
-        if: (github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-verified-sync')
+        if: (github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-carrier-verified')
         run: flutter test test/screens/video_player/player_output_format_test.dart test/screens/video_player/frame_rate_matcher_test.dart
       - name: Verify episode snapshot mapping
         run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Test Fanart artwork selection
         run: flutter test test/services/cinema_fanart_test.dart
       - name: Candidate source analysis
-        if: github.ref_name == 'reflite-b54-verified-candidate' || github.ref_name == 'reflite-b54-verified-sync'
+        if: github.ref_name == 'reflite-b54-verified-candidate' || github.ref_name == 'reflite-b54-carrier-verified'
         run: flutter analyze --no-pub --no-fatal-infos lib test
       - name: Candidate regression suite
-        if: github.ref_name == 'reflite-b54-verified-candidate' || github.ref_name == 'reflite-b54-verified-sync'
+        if: github.ref_name == 'reflite-b54-verified-candidate' || github.ref_name == 'reflite-b54-carrier-verified'
         run: flutter test --reporter expanded test/screens/video_player/completion_latch_test.dart test/screens/video_player/end_of_stream_completion_test.dart test/screens/video_player/spurious_eof_recovery_test.dart test/widgets/track_sheet_test.dart test/widgets/video_controls_test.dart test/services/plex_client_http_contract_test.dart
       - name: Verify network security policy
-        if: github.ref_name == 'reflite-b54-verified-sync'
+        if: github.ref_name == 'reflite-b54-carrier-verified'
         run: flutter test test/android/network_security_config_test.dart
       - name: Verify native display-mode selection, confirmation and audio policy
-        if: github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-verified-sync'
+        if: github.ref_name == 'reflite-b54-uhd-output-guard' || github.ref_name == 'reflite-b54-carrier-verified'
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.shared.DisplayModeSelectorTest' --tests 'com.edde746.plezy.shared.FrameRateManagerSwitchTest' --tests 'com.edde746.plezy.shared.FrameRateManagerRestoreTest' --tests 'com.edde746.plezy.exoplayer.AudioOutputPolicyTest'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.shared.DisplayModeSelectorTest' --tests 'com.edde746.plezy.shared.FrameRateManagerSwitchTest' --tests 'com.edde746.plezy.shared.FrameRateManagerRestoreTest' --tests 'com.edde746.plezy.exoplayer.AudioOutputPolicyTest' --tests 'com.edde746.plezy.exoplayer.IecCarrierSinkTest'
       - name: Build ARM64 release-mode test APK
         run: |
-          if [ "$GITHUB_REF_NAME" = "reflite-b54-verified-sync" ]; then
+          if [ "$GITHUB_REF_NAME" = "reflite-b54-carrier-verified" ]; then
             flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2256 --build-name=2.26.0
           else
             flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
@@ -144,7 +144,7 @@ jobs:
           "$TOOLS/apksigner" verify --verbose dist/B54-Clean.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Clean.apk | tee /tmp/reflite-apk.txt
           EXPECTED_VERSION="$((4160 + GITHUB_RUN_NUMBER))"
-          if [ "$GITHUB_REF_NAME" = "reflite-b54-verified-sync" ]; then EXPECTED_VERSION=4256; fi
+          if [ "$GITHUB_REF_NAME" = "reflite-b54-carrier-verified" ]; then EXPECTED_VERSION=4256; fi
           grep -F "package: name='com.rc0.cinema' versionCode='$EXPECTED_VERSION'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'

@@ -1,6 +1,7 @@
 package com.edde746.plezy.exoplayer
 
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
@@ -569,6 +570,40 @@ class IecCarrierSinkTest {
     assertEquals(null, carrier.configuredConfig)
   }
 
+  @Test
+  fun dtsHdAndTrueHdCarrierEventsAreNotDecodedPcm() {
+    val carrier = FakeSink()
+    val normal = FakeSink()
+    val routed = sink(carrier = carrier, normal = normal)
+    val listener = RecordingSinkListener()
+    routed.setListener(listener)
+    val accounting = AudioSink.AudioTrackConfig(
+      C.ENCODING_PCM_16BIT, IecCarrier.SAMPLE_RATE,
+      AudioFormat.CHANNEL_OUT_7POINT1_SURROUND, false, false, 16384
+    )
+    for (format in listOf(dtsHdFormat(), trueHdFormat())) {
+      routed.configure(audioSinkConfig(format))
+      checkNotNull(carrier.recordedListener).onAudioTrackInitialized(accounting)
+      val initialization = listener.initialized.last()
+      assertEquals(AudioFormat.ENCODING_IEC61937, initialization.encoding)
+      assertFalse(isPcmEncoding(initialization.encoding))
+      assertEquals(accounting.sampleRate, initialization.sampleRate)
+      assertEquals(accounting.channelConfig, initialization.channelConfig)
+      assertEquals(accounting.bufferSize, initialization.bufferSize)
+      assertEquals(accounting.tunneling, initialization.tunneling)
+      assertEquals(accounting.offload, initialization.offload)
+      checkNotNull(carrier.recordedListener).onAudioTrackReleased(accounting)
+      assertEquals(AudioFormat.ENCODING_IEC61937, listener.released.last().encoding)
+      // A late normal-sink callback must never be mislabeled as carrier.
+      checkNotNull(normal.recordedListener).onAudioTrackInitialized(accounting)
+      assertSame(accounting, listener.initialized.last())
+      assertTrue(isPcmEncoding(listener.initialized.last().encoding))
+    }
+    // The underlying carrier config still uses PCM accounting; only its
+    // reporting is changed. It is not resampled or rebuilt.
+    assertEquals(C.ENCODING_PCM_16BIT, checkNotNull(carrier.configuredConfig).format.pcmEncoding)
+  }
+
   private fun feedWholeStream(carrierSink: IecCarrierSink, units: ByteArray): ByteArray {
     val buffer = ByteBuffer.wrap(units)
     var guard = 0
@@ -589,6 +624,10 @@ class IecCarrierSinkTest {
 
   private class RecordingSinkListener : AudioSink.Listener {
     var capabilityInvalidations = 0
+    val initialized = mutableListOf<AudioSink.AudioTrackConfig>()
+    val released = mutableListOf<AudioSink.AudioTrackConfig>()
+    override fun onAudioTrackInitialized(audioTrackConfig: AudioSink.AudioTrackConfig) { initialized.add(audioTrackConfig) }
+    override fun onAudioTrackReleased(audioTrackConfig: AudioSink.AudioTrackConfig) { released.add(audioTrackConfig) }
     override fun onPositionDiscontinuity() = Unit
     override fun onPositionAdvancing(playoutStartSystemTimeMs: Long) = Unit
     override fun onUnderrun(bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) = Unit
@@ -649,7 +688,8 @@ class IecCarrierSinkTest {
     }
     override fun getSkipSilenceEnabled() = skipSilence
 
-    override fun setListener(listener: AudioSink.Listener) = Unit
+    var recordedListener: AudioSink.Listener? = null
+    override fun setListener(listener: AudioSink.Listener) { recordedListener = listener }
     override fun setPlayerId(playerId: PlayerId?) = Unit
     override fun setClock(clock: Clock) = Unit
     override fun getCurrentPositionUs(sourceEnded: Boolean) = 0L

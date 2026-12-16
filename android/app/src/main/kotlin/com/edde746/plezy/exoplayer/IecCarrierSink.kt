@@ -1,6 +1,7 @@
 package com.edde746.plezy.exoplayer
 
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
@@ -341,8 +342,28 @@ internal class IecCarrierSink(
   override fun setListener(listener: AudioSink.Listener) {
     sinkListener = listener
     defaultSink.setListener(listener)
-    carrierSink.setListener(listener)
+    // Media3's carrier delegate uses PCM16 accounting, but its AudioTrack
+    // builder explicitly selects IEC61937. Report the actual transport in
+    // the analytics event, preserving every other field. The normal sink's
+    // report remains untouched. Event origin, not a mutable active flag,
+    // distinguishes a carrier callback from a late decoded-PCM callback.
+    carrierSink.setListener(object : AudioSink.Listener by listener {
+      override fun onAudioTrackInitialized(audioTrackConfig: AudioSink.AudioTrackConfig) =
+        listener.onAudioTrackInitialized(actualCarrierTrackConfig(audioTrackConfig))
+
+      override fun onAudioTrackReleased(audioTrackConfig: AudioSink.AudioTrackConfig) =
+        listener.onAudioTrackReleased(actualCarrierTrackConfig(audioTrackConfig))
+    })
   }
+
+  private fun actualCarrierTrackConfig(config: AudioSink.AudioTrackConfig) = AudioSink.AudioTrackConfig(
+    AudioFormat.ENCODING_IEC61937,
+    config.sampleRate,
+    config.channelConfig,
+    config.tunneling,
+    config.offload,
+    config.bufferSize
+  )
 
   override fun setPlayerId(playerId: PlayerId?) {
     defaultSink.setPlayerId(playerId)
