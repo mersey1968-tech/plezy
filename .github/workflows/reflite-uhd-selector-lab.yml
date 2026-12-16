@@ -33,10 +33,33 @@ jobs:
           </project>
           EOF
           mvn -B -q -f /tmp/uhd-lab/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.9.0:build-classpath -Dmdep.outputFile=/tmp/uhd-lab/classpath
-      - name: Compile exact production selector with existing and new matrix tests
+      - name: Extract exact Android mode-confirmation predicate into a JVM harness
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          src=Path('android/app/src/main/kotlin/com/edde746/plezy/shared/FrameRateManager.kt').read_text()
+          found=re.search(r'(?m)^  private fun currentMatchesRequest\(.*?^  \}',src,re.S|re.M)
+          assert found, 'Production confirmation predicate could not be found'
+          prefix='''package com.edde746.plezy.shared
+          data class MockDisplayMode(val modeId: Int, val physicalWidth: Int, val physicalHeight: Int, val refreshRate: Float)
+          data class MockDisplay(val supportedModes: Array<MockDisplayMode>)
+          private object Build {
+            object VERSION { const val SDK_INT = 36 }
+            object VERSION_CODES { const val M = 23 }
+          }
+          class ModeConfirmationHarness(private val currentMatchResolution: Boolean, private val active: MockDisplayMode?, private val display: MockDisplay?) {
+            private fun currentDisplayMode(): MockDisplayMode? = active
+            private fun currentDisplay(): MockDisplay? = display
+            fun confirms(fps: Float, target: Int, start: Int): Boolean = currentMatchesRequest(fps, target, start)
+          '''
+          Path('/tmp/uhd-lab/ModeConfirmationHarness.kt').write_text(prefix+found.group(0)+'\n}\n')
+          PY
+      - name: Compile exact production selector and confirmation predicate with JVM tests
         shell: bash
         run: |
           set -euo pipefail
           CP="$(cat /tmp/uhd-lab/classpath)"
-          java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$CP" -jvm-target 17 -d /tmp/uhd-lab/classes android/app/src/main/kotlin/com/edde746/plezy/shared/DisplayModeSelector.kt android/app/src/test/kotlin/com/edde746/plezy/shared/DisplayModeSelectorTest.kt android/app/src/test/kotlin/com/edde746/plezy/shared/UhdSelectorMatrixTest.kt
-          java -cp "/tmp/uhd-lab/classes:$CP" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.shared.UhdSelectorMatrixTest
+          java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$CP" -jvm-target 17 -d /tmp/uhd-lab/classes android/app/src/main/kotlin/com/edde746/plezy/shared/DisplayModeSelector.kt android/app/src/test/kotlin/com/edde746/plezy/shared/DisplayModeSelectorTest.kt android/app/src/test/kotlin/com/edde746/plezy/shared/UhdSelectorMatrixTest.kt /tmp/uhd-lab/ModeConfirmationHarness.kt android/app/src/test/kotlin/com/edde746/plezy/shared/UhdModeConfirmationTest.kt
+          java -cp "/tmp/uhd-lab/classes:$CP" org.junit.runner.JUnitCore com.edde746.plezy.shared.DisplayModeSelectorTest com.edde746.plezy.shared.UhdSelectorMatrixTest com.edde746.plezy.shared.UhdModeConfirmationTest
