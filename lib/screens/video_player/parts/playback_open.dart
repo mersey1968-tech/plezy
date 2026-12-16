@@ -174,7 +174,8 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       extraDelayMs: delaySec * 1000,
       videoWidth: videoWidth,
       videoHeight: videoHeight,
-      matchResolution: settingsService.read(SettingsService.matchContentResolution),
+      matchResolution: settingsService.read(SettingsService.matchContentResolution) ||
+          (PlatformDetector.isTVDevice() && PlayerOutputFormat.isUhdSource(videoWidth, videoHeight)),
     );
   }
 
@@ -191,7 +192,9 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
   }) {
     if (!Platform.isAndroid) return false;
     final rateEligible = settingsService.read(SettingsService.matchContentFrameRate) && fps != null && fps > 0;
-    final resolutionEligible = settingsService.read(SettingsService.matchContentResolution) && width > 0 && height > 0;
+    final resolutionEligible = width > 0 && height > 0 &&
+        (settingsService.read(SettingsService.matchContentResolution) ||
+            (PlatformDetector.isTVDevice() && PlayerOutputFormat.isUhdSource(width, height)));
     return rateEligible || resolutionEligible;
   }
 
@@ -282,12 +285,19 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     // Rate-match only when the user opted in; the plan's fps drives the
     // switch calls, so a resolution-only open passes 0 to the native side.
     final rateMatchFps = settingsService.read(SettingsService.matchContentFrameRate) ? preKnownFps : null;
-    final plan = _FrameRateStartupPlan(fps: rateMatchFps, width: preKnownWidth, height: preKnownHeight);
+    // A transcode's source metadata cannot justify forcing UHD output.
+    // The first-frame guard uses the decoded stream instead.
+    final ignoreUhdHint = isTranscoding &&
+        !settingsService.read(SettingsService.matchContentResolution) &&
+        PlayerOutputFormat.isUhdSource(preKnownWidth, preKnownHeight);
+    final targetWidth = ignoreUhdHint ? 0 : preKnownWidth;
+    final targetHeight = ignoreUhdHint ? 0 : preKnownHeight;
+    final plan = _FrameRateStartupPlan(fps: rateMatchFps, width: targetWidth, height: targetHeight);
     final willAutoSwitch = _shouldAutoSwitchDisplayModeForOpen(
       settingsService,
       fps: preKnownFps,
-      width: preKnownWidth,
-      height: preKnownHeight,
+      width: targetWidth,
+      height: targetHeight,
     );
 
     // Independent of matchContentFrameRate: ExoPlayer needs the rate even when the

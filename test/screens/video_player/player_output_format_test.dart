@@ -16,6 +16,15 @@ class _PropertyPlayer extends FakeSyncPlayer {
 }
 
 void main() {
+  test('UHD guard recognizes full-raster and cropped 4K, not FHD or an unknown size', () {
+    expect(const PlayerOutputFormat(fps: 23.976, width: 3840, height: 2160).isUhd, isTrue);
+    expect(const PlayerOutputFormat(fps: 24, width: 3840, height: 1600).isUhd, isTrue);
+    expect(const PlayerOutputFormat(fps: null, width: 4096, height: 2160).isUhd, isTrue);
+    expect(const PlayerOutputFormat(fps: 23.976, width: 1920, height: 1080).isUhd, isFalse);
+    expect(const PlayerOutputFormat(fps: null, width: 0, height: 0).isUhd, isFalse);
+    expect(const PlayerOutputFormat(fps: 24, width: 7680, height: 4320).isUhd, isFalse);
+  });
+
   test('an interlaced stream is presented at field rate while mpv deinterlaces it', () async {
     // #2322: bwdif send_field turns 29.97i into 59.94p, so an exact 29.97 Hz
     // mode would drop every other frame.

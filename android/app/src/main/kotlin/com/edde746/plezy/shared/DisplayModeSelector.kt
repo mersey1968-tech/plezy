@@ -205,6 +205,10 @@ object DisplayModeSelector {
         .thenByDescending { it.mode.refreshRate }
     )
 
+  /** True for UHD and DCI-4K sources, including cropped cinema transfers. */
+  fun isUhdSource(width: Int, height: Int): Boolean =
+    width in 1..4096 && height in 1..2160 && (width >= 3840 || height >= 2160)
+
   /**
    * Pick the display mode for the video, or null when no switch target exists.
    * The caller compares the result against the current mode to decide whether
@@ -223,6 +227,15 @@ object DisplayModeSelector {
     videoHeight: Int,
     matchResolution: Boolean
   ): Selection? {
+    // On a UHD-capable display, a 4K stream must never be traded for an
+    // already-active 1080p HDMI mode merely to obtain the desired cadence.
+    // Cropped cinema and anamorphic sources still need a UHD output raster;
+    // a 4096-wide DCI source may use the 3840-wide consumer mode if necessary.
+    if (isUhdSource(videoWidth, videoHeight)) {
+      resolutionMatch(fps, currentMode, supportedModes, maxOf(3840, videoWidth), 2160)?.let { return it }
+      resolutionMatch(fps, currentMode, supportedModes, 3840, 2160)?.let { return it }
+      // No UHD mode is exposed: retain the existing display fallback.
+    }
     if (matchResolution && videoWidth > 0 && videoHeight > 0) {
       resolutionMatch(fps, currentMode, supportedModes, videoWidth, videoHeight)?.let { return it }
       // No mode can contain the video (source larger than the panel):

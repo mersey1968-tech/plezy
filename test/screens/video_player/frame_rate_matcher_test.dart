@@ -3,6 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plezy/screens/video_player/frame_rate_matcher.dart';
 
 void main() {
+  test('a new title clears the single-attempt UHD correction latch', () {
+    final matcher = FrameRateMatcher()..uhdRecoveryAttempted = true;
+    matcher.resetForNewItem();
+    expect(matcher.uhdRecoveryAttempted, isFalse);
+    matcher.dispose();
+  });
+
   test('single suppression window lasts through its configured deadline', () {
     fakeAsync((async) {
       final matcher = FrameRateMatcher();

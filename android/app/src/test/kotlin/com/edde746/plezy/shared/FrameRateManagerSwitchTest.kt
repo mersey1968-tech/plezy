@@ -151,6 +151,28 @@ class FrameRateManagerSwitchTest {
   }
 
   @Test
+  fun aMatching1080pModeCannotConfirmAnUhdRequest() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val uhd23976 = mode(3, 3840, 2160, 23.976f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976, uhd23976)
+    val manager = buildManager(activity)
+    manager.setVideoFrameRate(
+      fps = 23.976f, videoDurationMs = 0L, extraDelayMs = 0L,
+      videoWidth = 3840, videoHeight = 2160, matchResolution = false
+    ) { completions += it }
+    assertEquals(uhd23976.modeId, activity.window.attributes.preferredDisplayModeId)
+
+    // Android reports a different mode with the right rate but the wrong raster.
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz23976.modeId, hz60, hz23976, uhd23976)
+    idle(2500)
+    assertEquals(emptyList<Boolean>(), completions)
+
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd23976.modeId, hz60, hz23976, uhd23976)
+    idle(2100)
+    assertEquals(listOf(true), completions)
+  }
+
+  @Test
   fun aPanelWithoutAnIntegerMultipleSwitchesToTheBestCadence() {
     // A 90/60 Hz phone panel with 23.976 fps content: no rate divides it, so
     // the shortest repeating pulldown wins — 60 Hz's 3:2 over 90 Hz's 4,4,4,3.

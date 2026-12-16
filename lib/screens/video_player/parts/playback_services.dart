@@ -114,7 +114,8 @@ extension _VideoPlayerPlaybackServiceMethods on VideoPlayerScreenState {
 
     if (Platform.isAndroid &&
         (settingsService.read(SettingsService.matchContentFrameRate) ||
-            settingsService.read(SettingsService.matchContentResolution))) {
+            settingsService.read(SettingsService.matchContentResolution) ||
+            (currentPlayer is PlayerAndroid && PlatformDetector.isTVDevice()))) {
       await _applyFrameRateMatching();
     }
 

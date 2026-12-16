@@ -75,8 +75,8 @@ class FrameRateManager(
     currentVideoFps = fps
     currentVideoWidth = videoWidth
     currentVideoHeight = videoHeight
-    currentMatchResolution = matchResolution
-    val hasResolutionTarget = matchResolution && videoWidth > 0 && videoHeight > 0
+    currentMatchResolution = matchResolution || DisplayModeSelector.isUhdSource(videoWidth, videoHeight)
+    val hasResolutionTarget = currentMatchResolution && videoWidth > 0 && videoHeight > 0
     if (fps <= 0f && !hasResolutionTarget) {
       PlayerDebugLog.d(TAG) { "setVideoFrameRate: no usable target (fps=$fps, video=${videoWidth}x$videoHeight), skipping" }
       onComplete(false)
@@ -85,7 +85,7 @@ class FrameRateManager(
 
     log(
       "request fps=$fps, duration=${videoDurationMs}ms, extraDelayMs=$extraDelayMs, " +
-        "video=${videoWidth}x$videoHeight, matchResolution=$matchResolution, " +
+        "video=${videoWidth}x$videoHeight, matchResolution=$currentMatchResolution, " +
         "API=${Build.VERSION.SDK_INT}, currentMode=${currentModeDescription()}"
     )
 
@@ -229,7 +229,8 @@ class FrameRateManager(
   // Whether the display left the mode the request started from and landed on
   // the requested one: the exact target, or — for a rate request — any mode
   // whose refresh presents [fps] (a TV may pick a different-but-equivalent
-  // mode). The start mode is never a match even when its rate is a multiple
+  // mode). For resolution matching (including the UHD guard), the alternate
+  // mode must also have the requested raster. The start mode is never a match even when its rate is a multiple
   // of [fps]: the request exists because a better mode was selected over it.
   // A resolution-only request (fps <= 0) only counts the exact target.
   private fun currentMatchesRequest(fps: Float, targetModeId: Int, startModeId: Int): Boolean {
@@ -237,6 +238,12 @@ class FrameRateManager(
     val current = currentDisplayMode() ?: return false
     if (current.modeId == startModeId) return false
     if (current.modeId == targetModeId) return true
+    if (currentMatchResolution) {
+      val target = currentDisplay()?.supportedModes?.firstOrNull { it.modeId == targetModeId } ?: return false
+      if (current.physicalWidth != target.physicalWidth || current.physicalHeight != target.physicalHeight) {
+        return false
+      }
+    }
     return DisplayModeSelector.matchRefreshRate(current.refreshRate, fps) != null
   }
 

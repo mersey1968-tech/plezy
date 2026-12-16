@@ -14,7 +14,8 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
       appLogger.d('Display matching: no frame rate to match');
     }
     final fps = matchRate ? output.fps : null;
-    final matchResolution = settingsService.read(SettingsService.matchContentResolution);
+    final matchResolution = settingsService.read(SettingsService.matchContentResolution) ||
+        (PlatformDetector.isTVDevice() && output.isUhd);
     if (matchResolution && !output.hasDimensions) {
       appLogger.d('Display matching: no decoded dimensions for resolution matching');
     }
@@ -134,17 +135,39 @@ extension _VideoPlayerDisplayMatchingMethods on VideoPlayerScreenState {
   /// gate owned: ExoPlayer without a metadata rate, VOD and Live TV alike.
   /// mpv opens — VOD items and Live TV channels — behind
   /// [_FrameRateStartupPlan.needsFirstFrameSwitch] instead, which marks the
-  /// item applied before open so this stays a no-op for it.
+  /// item applied before open so this stays a no-op for it. For Android TV
+  /// ExoPlayer, decoded UHD additionally verifies the selected output raster.
   Future<void> _applyFrameRateMatching() async {
-    if (player == null || !Platform.isAndroid) return;
-    if (_frameRate.applied) return;
+    final matchingPlayer = player;
+    if (matchingPlayer == null || !Platform.isAndroid) return;
+    final checkUhd = matchingPlayer is PlayerAndroid && PlatformDetector.isTVDevice();
+    if (_frameRate.applied && (!checkUhd || _frameRate.uhdRecoveryAttempted)) return;
 
     try {
       final settingsService = await SettingsService.getInstance();
-      final output = await PlayerOutputFormat.read(player!);
-      if (!mounted || player == null) return;
+      if (!mounted || player != matchingPlayer) return;
+      var repairingUhd = false;
+      if (_frameRate.applied) {
+        // Pre-open matching may have lacked source dimensions, or Android
+        // may have ignored the requested mode. Do not re-negotiate an
+        // already-correct UHD mode; attempt at most one corrective switch.
+        final stats = await matchingPlayer.getStats();
+        if (!mounted || player != matchingPlayer) return;
+        final width = (stats['videoWidth'] as num?)?.toInt() ?? 0;
+        final height = (stats['videoHeight'] as num?)?.toInt() ?? 0;
+        final displayWidth = (stats['displayModeWidth'] as num?)?.toInt() ?? 0;
+        final displayHeight = (stats['displayModeHeight'] as num?)?.toInt() ?? 0;
+        if (!PlayerOutputFormat.isUhdSource(width, height) ||
+            displayWidth <= 0 || displayHeight <= 0 ||
+            (displayWidth >= 3840 && displayHeight >= 2160)) return;
+        _frameRate.uhdRecoveryAttempted = true;
+        repairingUhd = true;
+        appLogger.w('UHD output guard: decoded ${width}x$height, display ${displayWidth}x$displayHeight; correcting once');
+      }
+      final output = await PlayerOutputFormat.read(matchingPlayer);
+      if (!mounted || player != matchingPlayer) return;
 
-      if (settingsService.read(SettingsService.matchContentFrameRate) && !output.hasFrameRate) {
+      if (!repairingUhd && settingsService.read(SettingsService.matchContentFrameRate) && !output.hasFrameRate) {
         // ExoPlayer detects FPS from frame timestamps after ~8 rendered frames.
         // STATE_READY fires before frames render, so retry until detection
         // completes — also with resolution matching on, so one switch can

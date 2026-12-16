@@ -100,6 +100,41 @@ class DisplayModeSelectorTest {
     assertEquals(fhd50, selection?.mode)
   }
 
+  // --- UHD quality guard, independent of the user's resolution setting ---
+
+  @Test
+  fun uhdSourceCannotRemainAt1080pForAMatchingRefreshRate() {
+    assertEquals(uhd24, select(23.976f, current = fhd24, videoWidth = 3840, videoHeight = 2160)?.mode)
+  }
+
+  @Test
+  fun croppedUhdSourceStillRequiresTheFullUhdRaster() {
+    assertEquals(uhd24, select(23.976f, current = fhd60, videoWidth = 3840, videoHeight = 1600)?.mode)
+  }
+
+  @Test
+  fun uhdGuardWorksWithoutFrameRateMatching() {
+    assertEquals(uhd50, select(0f, current = fhd50, videoWidth = 3840, videoHeight = 2160)?.mode)
+  }
+
+  @Test
+  fun uhdResolutionWinsWhenOnlyLowerResolutionHasExactCadence() {
+    val modes = listOf(uhd60, fhd24, fhd60)
+    assertEquals(uhd60, select(23.976f, current = fhd24, modes = modes,
+      videoWidth = 3840, videoHeight = 2160)?.mode)
+  }
+
+  @Test
+  fun dci4kUsesConsumerUhdIfNativeWidthIsUnavailable() {
+    assertEquals(uhd24, select(23.976f, current = fhd24, videoWidth = 4096, videoHeight = 2160)?.mode)
+  }
+
+  @Test
+  fun uhdSourceFallsBackWhenTheDisplayHasNoUhdModes() {
+    assertEquals(fhd24, select(23.976f, current = fhd60, modes = listOf(fhd60, fhd24),
+      videoWidth = 3840, videoHeight = 2160)?.mode)
+  }
+
   // --- Cadence-only policy (matchResolution off): pre-existing behaviour ---
 
   @Test
@@ -358,7 +393,8 @@ class DisplayModeSelectorTest {
     val stick = listOf(uhd60, uhd5994, uhd50, uhd30, uhd2997, fhd60, fhd5994, fhd50)
     assertNull(select(23.976f, current = uhd60, modes = stick))
     assertNull(select(23.976f, current = uhd60, modes = stick, videoWidth = 1920, videoHeight = 1080))
-    assertNull(select(23.976f, current = uhd60, modes = stick, videoWidth = 3840, videoHeight = 2160))
+    // The UHD guard pins the current 4K mode; no HDMI renegotiation is needed.
+    assertEquals(uhd60, select(23.976f, current = uhd60, modes = stick, videoWidth = 3840, videoHeight = 2160)?.mode)
   }
 
   // --- matchRefreshRate ---

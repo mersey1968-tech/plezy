@@ -25,6 +25,12 @@ class PlayerOutputFormat {
   bool get hasFrameRate => fps != null;
   bool get hasDimensions => width > 0 && height > 0;
 
+  /// Includes cropped UHD films and DCI-4K while excluding unknown sizes and 8K.
+  bool get isUhd => isUhdSource(width, height);
+
+  static bool isUhdSource(int width, int height) =>
+      width > 0 && width <= 4096 && height > 0 && height <= 2160 && (width >= 3840 || height >= 2160);
+
   /// `container-fps`, doubled while the stream is presented one frame per
   /// field, so 29.97i is presented at 59.94 fps and an exact 29.97 Hz mode
   /// would drop every other frame (#2322). Three things can say so: mpv's

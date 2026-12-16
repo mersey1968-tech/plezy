@@ -18,6 +18,9 @@ class FrameRateMatcher {
   /// the post-first-frame path bails instead of switching twice.
   bool applied = false;
 
+  /// A decoded UHD stream gets at most one corrective HDMI mode request.
+  bool uhdRecoveryAttempted = false;
+
   Timer? _mediaPauseSuppressionTimer;
   Completer<bool>? _displayNegotiation;
 
@@ -76,6 +79,7 @@ class FrameRateMatcher {
   void resetForNewItem() {
     retries = 0;
     applied = false;
+    uhdRecoveryAttempted = false;
     _abandonDisplayNegotiation();
   }
 
