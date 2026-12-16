@@ -636,7 +636,21 @@ class MediaContextMenuState extends State<MediaContextMenu> {
     // For episodes, the show key is grandparentId; for seasons, it's parentId
     final itemSeriesKey = mediaKind == MediaKind.episode ? mediaItem.grandparentId : mediaItem.parentId;
 
+    // Play Version (for episodes and movies). Hidden when there's
+    // nothing to choose: a single source on a backend that can't
+    // transcode (Jellyfin v1, or Plex installs without a working
+    // transcoder) would just bounce straight to playback with default
+    // settings, which is what the regular Play action already does.
+    // A row's version list, when present, is complete (the
+    // [MediaItem.mediaVersions] contract), so the count is known up
+    // front. Also hidden while the item's server is
+    // unreachable: at most one version exists locally and plain Play
+    // already targets it, so the picker would be a no-op detour
+    // offering versions that can't play (issue #1440).
+    final hasVersionChoice = (mediaItem.mediaVersions ?? const []).length > 1;
     return [
+      if (isMovieOrEpisode && (hasVersionChoice || menu.canTranscode) && menu.itemServerOnline)
+        _MenuAction(value: 'play_version', icon: Symbols.video_file_rounded, label: t.mediaMenu.playVersion),
       if (mediaKind.isMusic) ..._musicMenuActions(context, menu, mediaItem),
       if (hasActiveProgress)
         _MenuAction(value: 'play_from_beginning', icon: Symbols.replay_rounded, label: t.mediaMenu.playFromBeginning),
@@ -728,25 +742,11 @@ class MediaContextMenuState extends State<MediaContextMenu> {
   }
 
   /// Entries about the item's media files rather than the item itself:
-  /// version choice, file info, external player.
+  /// file info and external player.
   List<_MenuAction> _mediaSourceMenuActions(_MenuContext menu, MediaItem mediaItem) {
     final mediaKind = mediaItem.kind;
     final isMovieOrEpisode = mediaKind == MediaKind.movie || mediaKind == MediaKind.episode;
-    // Play Version (for episodes and movies). Hidden when there's
-    // nothing to choose: a single source on a backend that can't
-    // transcode (Jellyfin v1, or Plex installs without a working
-    // transcoder) would just bounce straight to playback with default
-    // settings, which is what the regular Play action already does.
-    // A row's version list, when present, is complete (the
-    // [MediaItem.mediaVersions] contract), so the count is known up
-    // front. Also hidden while the item's server is
-    // unreachable: at most one version exists locally and plain Play
-    // already targets it, so the picker would be a no-op detour
-    // offering versions that can't play (issue #1440).
-    final hasVersionChoice = (mediaItem.mediaVersions ?? const []).length > 1;
     return [
-      if (isMovieOrEpisode && (hasVersionChoice || menu.canTranscode) && menu.itemServerOnline)
-        _MenuAction(value: 'play_version', icon: Symbols.video_file_rounded, label: t.mediaMenu.playVersion),
       // File Info — every file-backed leaf kind (movies, episodes, tracks,
       // clips). Backend-neutral: both PlexClient and JellyfinClient implement
       // [MediaServerClient.getFileInfo], reading codec/stream metadata from

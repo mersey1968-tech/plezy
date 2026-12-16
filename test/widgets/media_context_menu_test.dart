@@ -70,6 +70,28 @@ import '../test_helpers/profile_stack.dart';
 import '../test_helpers/stub_music_playback_service.dart';
 
 void main() {
+  testWidgets('movie context menu prioritizes Play Version when multiple versions are available', (tester) async {
+    final menuKey = await _pumpPlexMovieMenu(
+      tester,
+      const [],
+      item: testMediaItem(
+        id: 'movie-1',
+        backend: MediaBackend.plex,
+        kind: MediaKind.movie,
+        title: 'Movie',
+        serverId: 'plex-1',
+        mediaVersions: const [MediaVersion(id: 'v-1'), MediaVersion(id: 'v-2')],
+      ),
+    );
+    menuKey.currentState!.showContextMenu(tester.element(find.text('picker target')));
+    await tester.pumpAndSettle();
+    final version = find.text(t.mediaMenu.playVersion);
+    final watched = find.text(t.mediaMenu.markAsWatched);
+    expect(version, findsOneWidget);
+    expect(watched, findsOneWidget);
+    expect(tester.getTopLeft(version).dy, lessThan(tester.getTopLeft(watched).dy));
+  });
+
   testWidgets('cancelled media menu restores its live captured item', (tester) async {
     final destination = FocusNode();
     addTearDown(destination.dispose);

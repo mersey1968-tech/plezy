@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first]
   workflow_dispatch:
 permissions:
   contents: read
@@ -96,6 +96,9 @@ jobs:
           PY
       - name: Resolve pinned dependencies
         run: flutter pub get --enforce-lockfile --no-example
+      - name: Verify Play Version context menu priority
+        if: github.ref_name == 'reflite-b54-play-version-first'
+        run: flutter test test/widgets/media_context_menu_test.dart --plain-name 'movie context menu prioritizes Play Version when multiple versions are available'
       - name: Verify episode snapshot mapping
         run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Test Fanart artwork selection
