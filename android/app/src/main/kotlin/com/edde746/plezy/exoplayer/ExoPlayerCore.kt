@@ -773,17 +773,18 @@ class ExoPlayerCore(private val activity: Activity) :
 
   // Update only the already active shader; do not reopen or preload media.
   fun setShiningProfileLive(profile: Int): Boolean {
-    if (profile !in 1..4 || shiningView == null || shiningStatus != "Shining active") return false
+    if (profile !in 1..5 || shiningView == null || shiningStatus != "Shining active") return false
     shiningProfile = profile
     ShiningPresentation.enhanced = shiningProfile != 1
     ShiningPresentation.bbc = shiningProfile == 3
-    ShiningPresentation.specular = shiningProfile == 4
+    ShiningPresentation.specular = shiningProfile == 4 || shiningProfile == 5
+    ShiningPresentation.remaestro = shiningProfile == 5
     ShiningPresentation.requestedEpoch++
     return true
   }
 
   fun configureShining(profile: Int, hdr: Boolean, preloadEligible: Boolean = false) {
-    shiningProfile = profile.coerceIn(0, 4)
+    shiningProfile = profile.coerceIn(0, 5)
     shiningHdr = hdr
     shiningPreloadEligibleHint = preloadEligible
   }
@@ -882,7 +883,8 @@ class ExoPlayerCore(private val activity: Activity) :
     try {
       ShiningPresentation.enhanced = shiningProfile != 1
       ShiningPresentation.bbc = shiningProfile == 3
-      ShiningPresentation.specular = shiningProfile == 4
+      ShiningPresentation.specular = shiningProfile == 4 || shiningProfile == 5
+      ShiningPresentation.remaestro = shiningProfile == 5
       ShiningPresentation.requestedEpoch++
       val gpu = ReferenceScalerView(activity, shiningHdr && Build.VERSION.SDK_INT >= 28)
       shiningView = gpu
@@ -3847,7 +3849,8 @@ class ExoPlayerCore(private val activity: Activity) :
       shiningReusePending = true
       ShiningPresentation.enhanced = shiningProfile != 1
       ShiningPresentation.bbc = shiningProfile == 3
-      ShiningPresentation.specular = shiningProfile == 4
+      ShiningPresentation.specular = shiningProfile == 4 || shiningProfile == 5
+      ShiningPresentation.remaestro = shiningProfile == 5
       ShiningPresentation.requestedEpoch++
       shiningView?.resetForNewMedia()
     } else {

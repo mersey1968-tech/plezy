@@ -14,7 +14,7 @@ class ShiningPictureSheet extends StatefulWidget {
 }
 
 class _ShiningPictureSheetState extends State<ShiningPictureSheet> {
-  static const profiles = ['Native / original', 'Faithful', 'Enhanced', 'BBC', 'Shining Precision'];
+  static const profiles = ['Native / original', 'Faithful', 'Enhanced', 'BBC', 'Shining Precision', 'Remaestro (720p SDR)'];
   final settings = SettingsService.instance;
   late int profile = settings.read(SettingsService.shiningProfile);
   late bool hdr = settings.read(SettingsService.shiningHdrOutput);
@@ -72,6 +72,7 @@ class _ShiningPictureSheetState extends State<ShiningPictureSheet> {
         for (int i = 0; i < profiles.length; i++)
           FocusableListTile(
             title: Text(profiles[i]),
+            subtitle: i == 5 ? const Text('New 720p reconstruction; other SDR resolutions retain Shining Precision.') : null,
             selected: profile == i,
             trailing: profile == i ? const Icon(Icons.check) : null,
             onTap: busy ? null : () => select(i),

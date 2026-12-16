@@ -601,13 +601,13 @@ class PlaybackSettingsScreen extends StatelessWidget {
     suffixText: t.settings.secondsShort,
   );
 
-  static const _shiningProfiles = ['Native (no processing)', 'Source faithful', 'Enhanced (V10.1)', 'BBC HDR (5a + 7a)', 'Shining HDR'];
+  static const _shiningProfiles = ['Native (no processing)', 'Source faithful', 'Enhanced (V10.1)', 'BBC HDR (5a + 7a)', 'Shining HDR', 'Remaestro (720p SDR)'];
 
   Widget _shiningProfileTile() => SettingSelectionTile<int>(
     pref: SettingsService.shiningProfile,
     icon: Symbols.hdr_strong_rounded,
     title: 'Reflite picture profile',
-    subtitleBuilder: (v) => '${_shiningProfiles[v.clamp(0, 4).toInt()]} · V10 Precision ee34e2e',
+    subtitleBuilder: (v) => '${_shiningProfiles[v.clamp(0, 5).toInt()]}',
     options: List.generate(_shiningProfiles.length, (i) => DialogOption(value: i, title: _shiningProfiles[i])),
   );
 

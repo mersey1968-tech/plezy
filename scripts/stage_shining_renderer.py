@@ -121,3 +121,129 @@ for name in sorted(aligned):
     assert loads, name
     print(name, "PT_LOAD alignments:", ", ".join(loads))
 print("Pinned Shining renderer staged:", SHA)
+
+
+# Remaestro: separate reconstruction program, compiled only when selected.
+# The B54 shader and all original profiles are left intact.
+def rm_once(text, old, new):
+    assert text.count(old) == 1, (old, text.count(old))
+    return text.replace(old, new, 1)
+
+p = out / "ShiningPresentation.kt"
+s = p.read_text()
+s = rm_once(s, "@Volatile var specular: Boolean = false",
+    "@Volatile var specular: Boolean = false\n    @Volatile var remaestro: Boolean = false")
+p.write_text(s)
+
+p = out / "Temporal720.kt"
+s = p.read_text()
+anchor = '    private val shiningDetailLocation=G.glGetUniformLocation(reconstruct,"detailExtra")'
+addition = '''    private var remaestroProgram = 0
+    private var remaestroFailed = false
+    private var remaestroReadyLocation = -1
+    private var remaestroDetailLocation = -1
+    private var lastRemaestro = false
+
+    private fun getRemaestroProgram(): Int {
+        if (remaestroFailed) return 0
+        if (remaestroProgram != 0) return remaestroProgram
+        return try {
+            val id = program("""#version 300 es
+        precision highp float;in vec2 uv;out vec4 color;
+        uniform sampler2D cur,old,flow,history;uniform float ready;uniform float detailExtra;
+        const vec2 pt=vec2(1./1280.,1./720.);
+        float y(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
+void taps(float f,out float w[5],out float cc){
+ vec4 a=vec4(.03121603,-.14646632,-.09373845,.01271681);
+ if(f>.5)a=a.wzyx;
+ if(f<.1||f>.9)a=vec4(0.);
+ w[0]=a.x;w[1]=a.y;w[2]=1.-dot(a,vec4(1.));w[3]=a.z;w[4]=a.w;
+ cc=f<.1?0.:f>.9?1.:f>.5?.68033:.31967;
+}
+vec3 fine(){
+ vec2 pos=uv/pt-.5;
+ float h[5],v[5],x,z;
+ taps(fract(pos.x),h,x);taps(fract(pos.y),v,z);
+ vec3 s=vec3(0.),mid=s;
+ for(int j=0;j<5;j++)for(int i=0;i<5;i++){
+ vec2 o=vec2(i==2?x:float(i<2?i-2:i-1),j==2?z:float(j<2?j-2:j-1));
+ vec3 c=texture(cur,(floor(pos)+.5+o)*pt).rgb;
+ if(i==2&&j==2)mid=c;
+ s+=c*h[i]*v[j];
+ }
+ vec3 d=s-mid;
+ return s+clamp(d*.18,-.014,.014)*smoothstep(.005,.045,abs(y(d)));
+}
+float K(float x,float z){return y(texture(cur,uv+vec2(x,z)*pt).rgb);}
+void main(){
+ vec3 c=texture(cur,uv).rgb;
+ float lu=y(c);
+ bool F=detailExtra>.5&&textureSize(history,0).x==3840;
+ vec3 a=c;
+ float L=lu,H=lu;
+ if(F)a=fine();else{
+ float l=K(-1.,0.),r=K(1.,0.),b=K(0.,-1.),t=K(0.,1.);
+ L=min(L,min(min(l,r),min(b,t)));H=max(H,max(max(l,r),max(b,t)));
+ float d=K(-1.,-1.)+K(1.,-1.)+K(-1.,1.)+K(1.,1.);
+ a+=vec3(clamp(lu+1.105*(20.*lu-4.*(l+r+b+t)-d)/24.,L-.036,H+.036)-lu);
+ }
+ float res=y(a);
+ if(ready>.5){
+ vec3 m=texture(flow,uv).rgb;
+ vec2 q=uv+m.xy*pt;
+ float pr=y(texture(history,q).rgb);
+ float ob=y(texture(old,q).rgb);
+ float tr=m.z*(1.-smoothstep(.016,.070,abs(ob-lu)))*smoothstep(.04,.32,length(fract(m.xy+.5)-.5));
+ if(any(lessThan(q,pt))||any(greaterThan(q,1.-pt)))tr=0.;
+ if(!F){
+ vec2 e=(floor(q/pt)+.5)*pt;
+ res=clamp(mix(res,clamp(pr,L-.036,H+.036),.52*tr)+tr*(1.-smoothstep(.10,.70,length((q-e)/pt)))*.82*(y(texture(old,e).rgb)-ob),L-.045,H+.045);
+ }else res+=clamp(pr-res,-.035,.035)*tr*.32;
+ }
+ color=vec4(clamp(a+vec3(res-y(a)),0.,1.),1.);
+}
+            """)
+            G.glUseProgram(id)
+            for ((unit, name) in arrayOf("cur", "old", "flow", "history").withIndex()) {
+                G.glUniform1i(G.glGetUniformLocation(id, name), unit)
+            }
+            remaestroReadyLocation = G.glGetUniformLocation(id, "ready")
+            remaestroDetailLocation = G.glGetUniformLocation(id, "detailExtra")
+            check(remaestroReadyLocation >= 0 && remaestroDetailLocation >= 0)
+            remaestroProgram = id
+            android.util.Log.i("Shining", "Remaestro 720p reconstruction compiled")
+            id
+        } catch (e: Exception) {
+            remaestroFailed = true
+            android.util.Log.w("Shining", "Remaestro unavailable; original renderer retained", e)
+            0
+        }
+    }
+
+'''
+s = rm_once(s, anchor, addition + anchor)
+s = rm_once(s, "        ensure(w,h)",
+    """        ensure(w,h)
+        val rm = if (ShiningPresentation.remaestro) getRemaestroProgram() else 0
+        val useRemaestro = rm != 0
+        if (useRemaestro != lastRemaestro) {
+            valid = false
+            lastRemaestro = useRemaestro
+        }""")
+s = rm_once(s, "begin(reconstruct,out)", "begin(if (useRemaestro) rm else reconstruct,out)")
+s = rm_once(s, "G.glUniform1f(shiningDetailLocation,0f);draw()",
+    """if (useRemaestro) {
+                G.glUniform1f(remaestroReadyLocation, if (ready) 1f else 0f)
+                G.glUniform1f(remaestroDetailLocation, 1f)
+            } else {
+                G.glUniform1f(shiningDetailLocation,0f)
+            }
+            draw()""")
+# Uniform 'ready' belongs to the active reconstruction program, so do not
+# upload the original program's location into the Remaestro program.
+s = rm_once(s, "G.glUniform1f(readyLocation,if(ready)1f else 0f);if (useRemaestro)",
+    "if (!useRemaestro) G.glUniform1f(readyLocation,if(ready)1f else 0f)\n            if (useRemaestro)")
+s = rm_once(s, 'ShiningPresentation.confirm(profileEpoch,present,"enhanced","Temporal720",hdrOutput)',
+    'ShiningPresentation.confirm(profileEpoch,present,"enhanced",if (useRemaestro) "Temporal720 Remaestro" else "Temporal720",hdrOutput)')
+p.write_text(s)
+print("Remaestro 720p reconstruction separately staged; original shader preserved")
