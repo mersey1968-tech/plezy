@@ -115,11 +115,7 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.shared.DisplayModeSelectorTest' --tests 'com.edde746.plezy.shared.FrameRateManagerSwitchTest' --tests 'com.edde746.plezy.shared.FrameRateManagerRestoreTest' --tests 'com.edde746.plezy.exoplayer.AudioOutputPolicyTest' --tests 'com.edde746.plezy.exoplayer.IecCarrierSinkTest'
       - name: Build ARM64 release-mode test APK
         run: |
-          if [ "$GITHUB_REF_NAME" = "reflite-b54-carrier-verified" ]; then
-            flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2256 --build-name=2.26.0
-          else
-            flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
-          fi
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2256 --build-name=2.26.0
       # Staging APK uses the runner key only. Re-sign locally with the private
       # permanent certificate before installation or distribution.
       - name: Verify staging APK
@@ -137,9 +133,7 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Clean.apk
           "$TOOLS/apksigner" verify --verbose dist/B54-Clean.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Clean.apk | tee /tmp/reflite-apk.txt
-          EXPECTED_VERSION="$((4160 + GITHUB_RUN_NUMBER))"
-          if [ "$GITHUB_REF_NAME" = "reflite-b54-carrier-verified" ]; then EXPECTED_VERSION=4256; fi
-          grep -F "package: name='com.rc0.cinema' versionCode='$EXPECTED_VERSION'" /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.cinema' versionCode='4256' versionName='2.26.0'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
