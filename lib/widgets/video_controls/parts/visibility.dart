@@ -247,7 +247,8 @@ extension _PlexVideoControlsVisibilityMethods on _PlexVideoControlsState {
 
     if (requestFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || !_showControls || !_controlsMounted || _sheetIsOpen()) return;
+        if (ModalRoute.of(context)?.isCurrent != true || widget.playbackPromptOpen || widget.playNextFocusNode != null) return;
         _desktopControlsKey.currentState?.requestPlayPauseFocus();
       });
     } else {
