@@ -236,7 +236,8 @@ object DisplayModeSelector {
     supportedModes: List<ModeInfo>,
     videoWidth: Int,
     videoHeight: Int,
-    matchResolution: Boolean
+    matchResolution: Boolean,
+    preferShiningUhd: Boolean = false
   ): Selection? {
     // On a UHD-capable display, a 4K stream must never be traded for an
     // already-active 1080p HDMI mode merely to obtain the desired cadence.
@@ -247,7 +248,19 @@ object DisplayModeSelector {
       resolutionMatch(fps, currentMode, supportedModes, 3840, 2160)?.let { return it }
       // No UHD mode is exposed: retain the existing display fallback.
     }
-    if (matchResolution && videoWidth > 0 && videoHeight > 0) {
+    // Shining already renders a 3840x2160 buffer. Send that raster to the
+    // display, but never sacrifice precise cadence just to reach UHD.
+    // 25 fps Shining uses its calibrated 50 Hz presentation grid.
+    if (preferShiningUhd && fps > 0f && fps.isFinite()) {
+      supportedModes.asSequence()
+        .filter { it.width == 3840 && it.height == 2160 }
+        .filter { abs(fps - 25f) >= 0.25f || abs(it.refreshRate - 50f) < 0.005f }
+        .mapNotNull { mode -> matchRefreshRate(mode.refreshRate, fps)?.let { Candidate(mode, it) } }
+        .filter { it.match.error / it.match.multiple < PRECISE_RATE_ERROR }
+        .minWithOrNull(rateRanking(fps, currentMode))
+        ?.let { return Selection(it.mode, "Shining UHD + ${it.match.reason} rate, error=${it.match.error}") }
+    }
+    if (matchResolution && !preferShiningUhd && videoWidth > 0 && videoHeight > 0) {
       resolutionMatch(fps, currentMode, supportedModes, videoWidth, videoHeight)?.let { return it }
       // No mode can contain the video (source larger than the panel):
       // fall back to the cadence-only policy below.

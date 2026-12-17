@@ -166,17 +166,30 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required int durationMs,
     int videoWidth = 0,
     int videoHeight = 0,
+    bool preferShiningUhd = false,
   }) {
     final delaySec = settingsService.read(SettingsService.displaySwitchDelay);
     _frameRate.beginSuppressWindow(delaySec);
+    final matchResolution = settingsService.read(SettingsService.matchContentResolution) ||
+        (PlatformDetector.isTVDevice() && PlayerOutputFormat.isUhdSource(videoWidth, videoHeight));
+    if (player is PlayerAndroid && preferShiningUhd) {
+      return player.setVideoFrameRate(
+        fps,
+        durationMs,
+        extraDelayMs: delaySec * 1000,
+        videoWidth: videoWidth,
+        videoHeight: videoHeight,
+        matchResolution: matchResolution,
+        preferShiningUhd: true,
+      );
+    }
     return player.setVideoFrameRate(
       fps,
       durationMs,
       extraDelayMs: delaySec * 1000,
       videoWidth: videoWidth,
       videoHeight: videoHeight,
-      matchResolution: settingsService.read(SettingsService.matchContentResolution) ||
-          (PlatformDetector.isTVDevice() && PlayerOutputFormat.isUhdSource(videoWidth, videoHeight)),
+      matchResolution: matchResolution,
     );
   }
 
@@ -279,6 +292,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     required Future<void> Function() ensureAudioFocus,
     int preKnownWidth = 0,
     int preKnownHeight = 0,
+    bool preferShiningUhd = false,
   }) async {
     final firstFramePlan = _firstFrameStartupPlan(currentPlayer, settingsService, hasVideoUrl: hasVideoUrl);
     if (firstFramePlan != null) return firstFramePlan;
@@ -333,6 +347,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           durationMs: durationMs,
           videoWidth: plan.width,
           videoHeight: plan.height,
+          preferShiningUhd: preferShiningUhd,
         );
         if (!mounted || player != currentPlayer) return null;
         // A request can time out without landing. If Android exposes the
@@ -1108,12 +1123,18 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     void Function(bool available)? onMediaAvailabilityChanged,
   }) async {
     final displayCriteria = result.mediaInfo?.displayCriteria;
+    var preferShiningUhd = false;
     if (currentPlayer is PlayerAndroid) {
       final width = displayCriteria?.width ?? 0;
       final height = displayCriteria?.height ?? 0;
       final eligible = !result.isTranscoding && (displayCriteria?.isHdr != true) &&
           (displayCriteria?.doviProfile ?? 0) == 0 && width > 0 && width <= 1920 &&
           height > 0 && height <= 1080 && (width >= 960 || height >= 540);
+      // Match the renderer's output raster, not the source raster, only
+      // before opening a known eligible SDR title with AFR enabled.
+      preferShiningUhd = eligible && PlatformDetector.isTVDevice() &&
+          settingsService.read(SettingsService.shiningProfile) != 0 &&
+          settingsService.read(SettingsService.matchContentFrameRate);
       await currentPlayer.setProperty('shining-preload-eligible', eligible ? 'yes' : 'no');
       await currentPlayer.setProperty(
         'native-uhd-source-hint',
@@ -1127,6 +1148,7 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
       preKnownFps: displayCriteria?.fps,
       preKnownWidth: displayCriteria?.width ?? 0,
       preKnownHeight: displayCriteria?.height ?? 0,
+      preferShiningUhd: preferShiningUhd,
       hasVideoUrl: result.videoUrl != null,
       isTranscoding: result.isTranscoding,
       ensureAudioFocus: ensureAudioFocus,

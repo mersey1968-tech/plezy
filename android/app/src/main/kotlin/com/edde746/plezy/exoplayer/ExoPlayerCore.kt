@@ -4811,13 +4811,34 @@ class ExoPlayerCore(private val activity: Activity) :
     videoHeight: Int,
     matchResolution: Boolean,
     onComplete: (switched: Boolean) -> Unit
+  ) = setVideoFrameRateWithOutputPreference(
+    fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight, matchResolution, false, onComplete
+  )
+
+  // The explicit preference describes the upcoming direct-play SDR title,
+  // not currentVideoFormat (which may still describe the previous title).
+  fun setVideoFrameRateWithOutputPreference(
+    fps: Float,
+    videoDurationMs: Long,
+    extraDelayMs: Long,
+    videoWidth: Int,
+    videoHeight: Int,
+    matchResolution: Boolean,
+    preferShiningUhd: Boolean,
+    onComplete: (switched: Boolean) -> Unit
   ) {
     val mgr = frameRateManager
     if (mgr == null) {
       onComplete(false)
       return
     }
-    mgr.setVideoFrameRate(fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight, matchResolution && !shiningEligible(currentVideoFormat)) { switched ->
+    val shiningTarget = preferShiningUhd && fps > 0f &&
+      videoWidth in 1..1920 && videoHeight in 1..1080 && (videoWidth >= 960 || videoHeight >= 540)
+    mgr.setVideoFrameRate(
+      fps, videoDurationMs, extraDelayMs, videoWidth, videoHeight,
+      matchResolution && !shiningTarget && !shiningEligible(currentVideoFormat),
+      preferShiningUhd = shiningTarget
+    ) { switched ->
       shiningView?.resetDisplayTiming()
       onComplete(switched)
     }

@@ -31,8 +31,48 @@ class DisplayModeSelectorTest {
     modes: List<ModeInfo> = allModes,
     videoWidth: Int = 0,
     videoHeight: Int = 0,
-    matchResolution: Boolean = false
-  ) = DisplayModeSelector.findBestMode(fps, current, modes, videoWidth, videoHeight, matchResolution)
+    matchResolution: Boolean = false,
+    preferShiningUhd: Boolean = false
+  ) = DisplayModeSelector.findBestMode(fps, current, modes, videoWidth, videoHeight, matchResolution, preferShiningUhd)
+
+  // --- Shining output matching ---
+
+  @Test
+  fun shining720pAt25FpsPinsTheFullUhd50HzRaster() {
+    val result = select(25f, current = fhd50, videoWidth = 1280, videoHeight = 720,
+      matchResolution = true, preferShiningUhd = true)
+    assertEquals(uhd50, result?.mode)
+  }
+
+  @Test
+  fun shining1080pAtFractionalFilmRateSelectsPreciseUhd23_976() {
+    val result = select(23.976f, current = fhd24, videoWidth = 1920, videoHeight = 1080,
+      preferShiningUhd = true)
+    assertEquals(uhd24, result?.mode)
+  }
+
+  @Test
+  fun shiningDoesNotTradeExactCadenceForInteger24Uhd() {
+    val integer24 = ModeInfo(41, 3840, 2160, 24f)
+    val result = select(23.976f, current = fhd24, modes = listOf(fhd24, uhd60, integer24),
+      videoWidth = 1920, videoHeight = 1080, preferShiningUhd = true)
+    assertEquals(fhd24, result?.mode)
+  }
+
+  @Test
+  fun shining25FpsDoesNotSelectAnUhd25HzModeInsteadOfIts50HzGrid() {
+    val uhd25 = ModeInfo(42, 3840, 2160, 25f)
+    val result = select(25f, current = fhd50, modes = listOf(fhd50, uhd60, uhd25),
+      videoWidth = 1280, videoHeight = 720, preferShiningUhd = true)
+    assertEquals(fhd50, result?.mode)
+  }
+
+  @Test
+  fun shiningOnAFullHdDisplayPreservesTheBestAvailableCadence() {
+    val result = select(25f, current = fhd60, modes = listOf(fhd60, fhd50, hd60),
+      videoWidth = 1280, videoHeight = 720, matchResolution = true, preferShiningUhd = true)
+    assertEquals(fhd50, result?.mode)
+  }
 
   // --- Resolution matching ---
 

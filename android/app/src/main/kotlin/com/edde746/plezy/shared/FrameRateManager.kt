@@ -74,6 +74,7 @@ class FrameRateManager(
     videoWidth: Int = 0,
     videoHeight: Int = 0,
     matchResolution: Boolean = false,
+    preferShiningUhd: Boolean = false,
     onComplete: (switched: Boolean) -> Unit
   ) {
     // A new session's switch must not be clobbered by a still-pending
@@ -99,7 +100,7 @@ class FrameRateManager(
     )
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      setDisplayMode(fps, extraDelayMs, onComplete)
+      setDisplayMode(fps, extraDelayMs, preferShiningUhd, onComplete)
       if (DisplayModeSelector.isUhdSource(videoWidth, videoHeight)) startUhdObserver()
     } else {
       onComplete(false)
@@ -225,6 +226,7 @@ class FrameRateManager(
     targetModeId: Int,
     startModeId: Int,
     extraDelayMs: Long,
+    requireTargetRaster: Boolean,
     onComplete: (switched: Boolean) -> Unit
   ) {
     pendingCompletion = onComplete
@@ -233,7 +235,7 @@ class FrameRateManager(
 
     fun observeMode() {
       if (pendingCompletion == null) return
-      val matchingModeId = if (currentMatchesRequest(fps, targetModeId, startModeId)) {
+      val matchingModeId = if (currentMatchesRequest(fps, targetModeId, startModeId, requireTargetRaster)) {
         currentDisplayMode()?.modeId
       } else null
       if (settlingModeId == matchingModeId) return
@@ -244,7 +246,7 @@ class FrameRateManager(
       if (matchingModeId == null) return
 
       val settle = Runnable {
-        if (currentMatchesRequest(fps, targetModeId, startModeId) &&
+        if (currentMatchesRequest(fps, targetModeId, startModeId, requireTargetRaster) &&
           currentDisplayMode()?.modeId == matchingModeId
         ) {
           firePendingCompletion("display settled", switched = true)
@@ -297,13 +299,13 @@ class FrameRateManager(
   // mode must also have the requested raster. The start mode is never a match even when its rate is a multiple
   // of [fps]: the request exists because a better mode was selected over it.
   // A resolution-only request (fps <= 0) only counts the exact target.
-  private fun currentMatchesRequest(fps: Float, targetModeId: Int, startModeId: Int): Boolean {
+  private fun currentMatchesRequest(fps: Float, targetModeId: Int, startModeId: Int, requireTargetRaster: Boolean): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
     val current = currentDisplayMode() ?: return false
     if (current.modeId == startModeId) return false
     if (current.modeId == targetModeId) return true
     val target = currentDisplay()?.supportedModes?.firstOrNull { it.modeId == targetModeId } ?: return false
-    if (currentMatchResolution &&
+    if (requireTargetRaster &&
       (current.physicalWidth != target.physicalWidth || current.physicalHeight != target.physicalHeight)
     ) return false
     return DisplayModeSelector.isEquivalentConfirmation(fps, target.toModeInfo(), current.toModeInfo())
@@ -414,8 +416,8 @@ class FrameRateManager(
   private fun Display.Mode.toModeInfo(): DisplayModeSelector.ModeInfo = DisplayModeSelector.ModeInfo(modeId, physicalWidth, physicalHeight, refreshRate)
 
   @RequiresApi(Build.VERSION_CODES.M)
-  private fun setDisplayMode(fps: Float, extraDelayMs: Long, onComplete: (switched: Boolean) -> Unit) {
-    log("setDisplayMode fps=$fps, matchResolution=$currentMatchResolution")
+  private fun setDisplayMode(fps: Float, extraDelayMs: Long, preferShiningUhd: Boolean, onComplete: (switched: Boolean) -> Unit) {
+    log("setDisplayMode fps=$fps, matchResolution=$currentMatchResolution, preferShiningUhd=$preferShiningUhd")
     val display = currentDisplay()
     if (display == null) {
       log("display unavailable")
@@ -438,7 +440,8 @@ class FrameRateManager(
       supportedModes.map { it.toModeInfo() },
       currentVideoWidth,
       currentVideoHeight,
-      currentMatchResolution
+      currentMatchResolution,
+      preferShiningUhd
     )
     if (selection == null) {
       // A panel that exposes no clean multiple of the content rate (a 60/50/30
@@ -486,7 +489,9 @@ class FrameRateManager(
       onComplete(false)
       return
     }
-    registerDisplayListener(fps, modeToUse.modeId, currentMode.modeId, extraDelayMs, onComplete)
+    val requireTargetRaster = currentMatchResolution ||
+      (preferShiningUhd && modeToUse.physicalWidth == 3840 && modeToUse.physicalHeight == 2160)
+    registerDisplayListener(fps, modeToUse.modeId, currentMode.modeId, extraDelayMs, requireTargetRaster, onComplete)
     window.attributes = window.attributes.apply { preferredDisplayModeId = modeToUse.modeId }
   }
 }

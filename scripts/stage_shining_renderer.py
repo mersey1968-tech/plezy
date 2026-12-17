@@ -78,6 +78,9 @@ assert s.count("class ReferenceScalerView(") == 1
 p.write_text(s.replace("class ReferenceScalerView(", "@androidx.annotation.Keep\nclass ReferenceScalerView(", 1))
 # Preserve the EGL context across compatible episodes, but clear temporal history.
 s = p.read_text()
+# A 2160p HDMI target is meaningful only if the staged renderer is actually
+# producing a 3840x2160 Surface buffer, rather than the TV UI's logical raster.
+assert re.search(r"holder\.setFixedSize\(\s*3840\s*,\s*2160\s*\)", s), "Shining output buffer is not fixed UHD"
 anchor = "    fun resetDisplayTiming() {"
 assert s.count(anchor) == 1
 s = s.replace(anchor, """    fun resetForNewMedia() {

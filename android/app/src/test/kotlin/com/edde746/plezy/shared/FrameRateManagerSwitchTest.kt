@@ -199,6 +199,26 @@ class FrameRateManagerSwitchTest {
   }
 
   @Test
+  fun shiningConfirmationRequiresTheUhdRasterNotJustTheCorrectRate() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val fhd50 = mode(3, 1920, 1080, 50f)
+    val uhd50 = mode(4, 3840, 2160, 50f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz60.modeId, hz60, fhd50, uhd50)
+    val manager = buildManager(activity)
+    manager.setVideoFrameRate(
+      fps = 25f, videoDurationMs = 0L, extraDelayMs = 0L,
+      videoWidth = 1280, videoHeight = 720, preferShiningUhd = true
+    ) { completions += it }
+    assertEquals(uhd50.modeId, activity.window.attributes.preferredDisplayModeId)
+    setDisplayModes(Display.DEFAULT_DISPLAY, fhd50.modeId, hz60, fhd50, uhd50)
+    idle(2500)
+    assertEquals(emptyList<Boolean>(), completions)
+    setDisplayModes(Display.DEFAULT_DISPLAY, uhd50.modeId, hz60, fhd50, uhd50)
+    idle(2100)
+    assertEquals(listOf(true), completions)
+  }
+
+  @Test
   fun aMatching1080pModeCannotConfirmAnUhdRequest() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     val uhd23976 = mode(3, 3840, 2160, 23.976f)

@@ -1047,6 +1047,7 @@ class ExoPlayerPlugin :
     val videoWidth = call.argument<Number>("videoWidth")?.toInt() ?: 0
     val videoHeight = call.argument<Number>("videoHeight")?.toInt() ?: 0
     val matchResolution = call.argument<Boolean>("matchResolution") ?: false
+    val preferShiningUhd = call.argument<Boolean>("preferShiningUhd") ?: false
 
     Log.d(
       TAG,
@@ -1058,8 +1059,13 @@ class ExoPlayerPlugin :
       result.success(false)
       return
     }
-    core.setVideoFrameRate(fps, duration, extraDelayMs, videoWidth, videoHeight, matchResolution) { switched ->
-      result.success(switched)
+    val complete: (Boolean) -> Unit = { switched -> result.success(switched) }
+    if (core is ExoPlayerCore && preferShiningUhd) {
+      core.setVideoFrameRateWithOutputPreference(
+        fps, duration, extraDelayMs, videoWidth, videoHeight, matchResolution, true, complete
+      )
+    } else {
+      core.setVideoFrameRate(fps, duration, extraDelayMs, videoWidth, videoHeight, matchResolution, complete)
     }
   }
 

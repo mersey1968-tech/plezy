@@ -560,6 +560,7 @@ class PlayerAndroid extends PlayerBase {
     int videoWidth = 0,
     int videoHeight = 0,
     bool matchResolution = false,
+    bool preferShiningUhd = false,
   }) async {
     if (disposed || !initialized) return false;
     final result = await invoke<bool>('setVideoFrameRate', {
@@ -569,6 +570,7 @@ class PlayerAndroid extends PlayerBase {
       'videoWidth': videoWidth,
       'videoHeight': videoHeight,
       'matchResolution': matchResolution,
+      'preferShiningUhd': preferShiningUhd && !_usingMpvFallback,
     });
     return result ?? false;
   }
