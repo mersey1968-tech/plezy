@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup, reflite-b54-uhd-cold-start, reflite-b54-full-audit, reflite-b54-audited-defaults, reflite-b54-shining-uhd, reflite-b54-shining-uhd-verified]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup, reflite-b54-uhd-cold-start, reflite-b54-full-audit, reflite-b54-audited-defaults, reflite-b54-shining-uhd, reflite-b54-shining-uhd-verified, reflite-b54-integrated-repair]
   workflow_dispatch:
 permissions:
   contents: read
