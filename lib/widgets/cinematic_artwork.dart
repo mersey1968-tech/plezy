@@ -92,7 +92,7 @@ class _CinematicArtworkState extends State<CinematicArtwork> {
       fit: widget.fit,
       alignment: Alignment.centerLeft,
       gaplessPlayback: false,
-      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
     final external = _external;
     if (external == null) return plex;
@@ -102,7 +102,7 @@ class _CinematicArtworkState extends State<CinematicArtwork> {
       fit: BoxFit.cover,
       alignment: Alignment.centerLeft,
       gaplessPlayback: false,
-      errorBuilder: (_, __, ___) => plex,
+      errorBuilder: (_, _, _) => plex,
       frameBuilder: (context, child, frame, synchronous) {
         if (frame == null) return plex;
         return Stack(fit: StackFit.expand, children: [

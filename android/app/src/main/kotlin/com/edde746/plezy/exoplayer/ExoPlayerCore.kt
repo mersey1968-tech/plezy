@@ -975,13 +975,10 @@ class ExoPlayerCore(private val activity: Activity) :
       audioFocusManager = AudioFocusManager(
         context = activity,
         handler = handler,
-        onPause = { if (isInitialized) {
-          if (nativeSurfaceWaitRunnable != null) pendingPlayWhenReady = false else exoPlayer?.pause()
-        } },
-        onResume = { if (isInitialized) {
-          if (nativeSurfaceWaitRunnable != null) pendingPlayWhenReady = true else exoPlayer?.play()
-        } },
-        isPaused = { exoPlayer?.isPlaying != true },
+        onPause = { if (isInitialized) setPlaybackRequested(false) },
+        onResume = { if (isInitialized) setPlaybackRequested(true) },
+        // isPlaying is false during buffering even if playback is requested.
+        isPaused = { !playbackRequested() },
         log = { emitLog("debug", "audio", it) }
       )
       frameRateManager = FrameRateManager(
@@ -1474,7 +1471,7 @@ class ExoPlayerCore(private val activity: Activity) :
     val hasMedia = player?.currentMediaItem != null
     val seekable = hasMedia &&
       !currentMediaIsLive &&
-      (forceSeekable || player?.isCurrentMediaItemSeekable == true)
+      (forceSeekable || player.isCurrentMediaItemSeekable)
     emitSeekable(seekable, force)
   }
 
@@ -1667,7 +1664,7 @@ class ExoPlayerCore(private val activity: Activity) :
       currentVideoFormat = vf
       val hdr = vf.colorInfo?.let { ci ->
         val transfer = ci.colorTransfer
-        if (transfer != null && transfer != 0) " HDR(transfer=$transfer)" else ""
+        if (transfer != 0) " HDR(transfer=$transfer)" else ""
       } ?: ""
       emitLog("info", "tracks", "Video: ${vf.codecs} ${vf.width}x${vf.height}$hdr")
       logNativeDvSelectionIfNeeded(vf)
@@ -2260,7 +2257,7 @@ class ExoPlayerCore(private val activity: Activity) :
   override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
     val mediaGeneration = mediaItem?.mediaId?.toIntOrNull() ?: return
     if (mediaGeneration != currentMediaGeneration) return
-    Log.d(TAG, "onMediaItemTransition: ${mediaItem?.mediaId}, reason: $reason")
+    Log.d(TAG, "onMediaItemTransition: ${mediaItem.mediaId}, reason: $reason")
     delegate?.onEvent("file-loaded", null)
     delegate?.onPropertyChange("eof-reached", false)
     emitCurrentSeekable(force = true)
@@ -4439,22 +4436,32 @@ class ExoPlayerCore(private val activity: Activity) :
     return true
   }
 
-  fun play() {
-    if (nativeSurfaceWaitRunnable != null) { pendingPlayWhenReady = true; return }
-    if (shiningPreloadPending || shiningStartupHeld) { shiningPreloadPlay = true; return }
-    pendingPlayWhenReady = null
-    exoPlayer?.play()
+  private fun playbackRequested(): Boolean = when {
+    nativeSurfaceWaitRunnable != null -> pendingPlayWhenReady == true
+    shiningPreloadPending || shiningStartupHeld -> shiningPreloadPlay
+    else -> pendingPlayWhenReady ?: (exoPlayer?.playWhenReady == true)
   }
 
-  fun pause() {
-    if (nativeSurfaceWaitRunnable != null) { pendingPlayWhenReady = false; return }
-    coldUhdStartupStall.reset()
-    if (shiningPreloadPending || shiningStartupHeld) { shiningPreloadPlay = false; return }
+  // The remote and audio-focus callbacks must update the same startup
+  // intent. Do not let a pending READY restore undo a pause.
+  private fun setPlaybackRequested(play: Boolean) {
+    if (!play) coldUhdStartupStall.reset()
+    if (nativeSurfaceWaitRunnable != null) { pendingPlayWhenReady = play; return }
+    if (shiningPreloadPending || shiningStartupHeld) { shiningPreloadPlay = play; return }
     pendingPlayWhenReady = null
-    exoPlayer?.pause()
+    exoPlayer?.playWhenReady = play
+  }
+
+  fun play() = setPlaybackRequested(true)
+
+  fun pause() {
+    audioFocusManager?.cancelPendingResume()
+    setPlaybackRequested(false)
   }
 
   fun stop() {
+    audioFocusManager?.cancelPendingResume()
+    pendingPlayWhenReady = null
     cancelNativeSurfaceWait()
     coldUhdStartupStall.reset()
     cancelShiningStartupHold()

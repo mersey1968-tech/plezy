@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -40,7 +41,8 @@ class CinemaFanart {
     try {
       return await future;
     } finally {
-      _pending.remove(id);
+      // The future has already completed; remove only the cache entry.
+      unawaited(_pending.remove(id));
     }
   }
 
@@ -84,7 +86,9 @@ class CinemaFanart {
       final uri = Uri.tryParse(image['url'] as String);
       if (uri == null || !['http', 'https'].contains(uri.scheme) ||
           !['assets.fanart.tv', 'fanart.tv', 'www.fanart.tv'].contains(uri.host) ||
-          uri.userInfo.isNotEmpty || !uri.path.startsWith('/fanart/')) continue;
+          uri.userInfo.isNotEmpty || !uri.path.startsWith('/fanart/')) {
+        continue;
+      }
       final w = int.tryParse('${image['width'] ?? ''}');
       final h = int.tryParse('${image['height'] ?? ''}');
       if (w != null && h != null && (w < 1280 || h < 720 || w / h < 1.5)) continue;

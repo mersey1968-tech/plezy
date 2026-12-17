@@ -3,7 +3,6 @@ import '../../../media/ids.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:provider/provider.dart';
 import '../../../media/library_first_character.dart';
@@ -1780,10 +1779,10 @@ class _LibraryBrowseTabState extends BaseLibraryTabState<MediaItem, LibraryBrows
     final channels = CodecUtils.formatAudioChannels(audio?.channels);
     return [
       if (resolution != null && resolution.isNotEmpty) resolutionDisplayLabel(resolution) else if (height != null) '${height}p',
-      if (dynamicRange != null) dynamicRange,
+      ?dynamicRange,
       if (videoCodec != null && videoCodec.isNotEmpty) CodecUtils.formatVideoCodec(videoCodec),
       if (rate != null && rate > 0) '${rate.toStringAsFixed(rate == rate.roundToDouble() ? 0 : 2)} fps',
-      if (audioLabel != null) audioLabel,
+      ?audioLabel,
       if (channels != null && channels.isNotEmpty) channels,
       if (versions.length > 1) '${versions.length} versions',
     ];

@@ -78,6 +78,7 @@ class FrameRateManager(
   ) {
     // A new session's switch must not be clobbered by a still-pending
     // deferred restore from the previous session's teardown.
+    firePendingCompletion("superseded", switched = false)
     claimDisplayWindow()
     stopUhdObserver()
     currentVideoFps = fps
@@ -110,7 +111,7 @@ class FrameRateManager(
   // HDR exit first — see [HDR_EXIT_SETTLE_MS] for why stacking them is slow.
   fun clearVideoFrameRate(hdrActive: Boolean = false) {
     PlayerDebugLog.d(TAG) { "clearVideoFrameRate(hdrActive=$hdrActive)" }
-    currentVideoFps = 0f
+    resetDisplayTarget()
     stopUhdObserver()
     // Resolve any pending setVideoFrameRate future as "not switched" so
     // the Dart caller's await doesn't hang on player dispose.
@@ -182,9 +183,22 @@ class FrameRateManager(
   // letting MPV inherit the rate without a second HDMI renegotiation.
   fun releasePending() {
     PlayerDebugLog.d(TAG) { "releasePending" }
-    currentVideoFps = 0f
+    resetDisplayTarget()
     stopUhdObserver()
     firePendingCompletion("release", switched = false)
+    // A handoff may inherit the pinned mode without requesting a new one.
+    // Allow that backend to restore it later; retain a pending HDR restore.
+    val window = activity.window ?: return
+    if (windowOwners[window] === windowOwner && !windowRestores.containsKey(window)) {
+      windowOwners.remove(window)
+    }
+  }
+
+  private fun resetDisplayTarget() {
+    currentVideoFps = 0f
+    currentVideoWidth = 0
+    currentVideoHeight = 0
+    currentMatchResolution = false
   }
 
   private fun cancelPendingCallbacks() {
@@ -213,47 +227,67 @@ class FrameRateManager(
     extraDelayMs: Long,
     onComplete: (switched: Boolean) -> Unit
   ) {
-    // Resolve any previous pending op before starting a new one.
-    firePendingCompletion("superseded", switched = false)
     pendingCompletion = onComplete
+    val settleMs = DISPLAY_SETTLE_MS + extraDelayMs
+    var settlingModeId: Int? = null
+
+    fun observeMode() {
+      if (pendingCompletion == null) return
+      val matchingModeId = if (currentMatchesRequest(fps, targetModeId, startModeId)) {
+        currentDisplayMode()?.modeId
+      } else null
+      if (settlingModeId == matchingModeId) return
+
+      pendingSettleRunnable?.let { handler.removeCallbacks(it) }
+      pendingSettleRunnable = null
+      settlingModeId = matchingModeId
+      if (matchingModeId == null) return
+
+      val settle = Runnable {
+        if (currentMatchesRequest(fps, targetModeId, startModeId) &&
+          currentDisplayMode()?.modeId == matchingModeId
+        ) {
+          firePendingCompletion("display settled", switched = true)
+        } else {
+          // The target changed without an event; do not count it as settled.
+          settlingModeId = null
+          pendingSettleRunnable = null
+          observeMode()
+        }
+      }
+      pendingSettleRunnable = settle
+      handler.postDelayed(settle, settleMs)
+    }
 
     displayListener = object : DisplayManager.DisplayListener {
       override fun onDisplayAdded(displayId: Int) = Unit
       override fun onDisplayRemoved(displayId: Int) = Unit
       override fun onDisplayChanged(displayId: Int) {
-        // onDisplayChanged fires for any property of any logical display:
-        // the previous title's deferred HDR-exit restore, the TV's own HDR
-        // entry, a display state change, rotation, a secondary display. Only
-        // our display landing on the requested mode starts the settle clock;
-        // everything else keeps the listener armed.
+        if (displayListener !== this) return
         if (displayId != (currentDisplay()?.displayId ?: Display.DEFAULT_DISPLAY)) return
-        if (!currentMatchesRequest(fps, targetModeId, startModeId)) {
-          log("ignoring unrelated display change, currentMode=${currentModeDescription()}")
-          return
-        }
-        // Unregister now so a chatty display (several events during HDMI
-        // renegotiation) doesn't queue multiple settle callbacks, and let the
-        // settle own the completion instead of a watchdog that would fire
-        // first after a late event.
-        getDisplayManager().unregisterDisplayListener(this)
-        displayListener = null
-        cancelPendingCallbacks()
-
-        val settle = Runnable {
-          firePendingCompletion("display settled", switched = currentMatchesRequest(fps, targetModeId, startModeId))
-        }
-        pendingSettleRunnable = settle
-        handler.postDelayed(settle, DISPLAY_SETTLE_MS + extraDelayMs)
+        // Keep listening throughout the settle window. A return to the old
+        // mode (or a different equivalent mode) invalidates that window.
+        observeMode()
       }
     }
     getDisplayManager().registerDisplayListener(displayListener, handler)
 
-    // Watchdog: if the TV never signals a display change (silently ignoring
-    // the mode request), still complete after a bounded wait so the caller
-    // doesn't hang.
-    val watchdog = Runnable { firePendingCompletion("watchdog", switched = currentMatchesRequest(fps, targetModeId, startModeId)) }
+    // If a change was not reported, poll once at the discovery deadline.
+    // A silently landed target still needs a full settle; bound the total
+    // wait so a flapping or ignored switch cannot strand the caller.
+    val watchdog = Runnable {
+      observeMode()
+      if (settlingModeId == null) {
+        firePendingCompletion("watchdog", switched = false)
+      } else {
+        val deadline = Runnable { firePendingCompletion("settle deadline", switched = false) }
+        watchdogRunnable = deadline
+        // An already queued settle at the same time runs first.
+        handler.postDelayed(deadline, settleMs)
+      }
+    }
     watchdogRunnable = watchdog
-    handler.postDelayed(watchdog, DISPLAY_SETTLE_MS + extraDelayMs + WATCHDOG_MARGIN_MS)
+    handler.postDelayed(watchdog, settleMs + WATCHDOG_MARGIN_MS)
   }
 
   // Whether the display left the mode the request started from and landed on

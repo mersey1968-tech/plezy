@@ -1667,7 +1667,9 @@ class PlexClient
         if (index == null || episode.type?.toLowerCase() != 'episode' || frame == null || frame.isEmpty) continue;
         final original = items[index];
         if (frame == episode.parentThumb || frame == episode.grandparentThumb ||
-            frame == original.parentThumb || frame == original.grandparentThumb) continue;
+            frame == original.parentThumb || frame == original.grandparentThumb) {
+          continue;
+        }
         items[index] = original.copyWith(thumb: frame);
       }
     } catch (e, st) {

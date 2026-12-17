@@ -22,7 +22,6 @@ class AudioFocusManager(
 
   private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
   private var audioFocusRequest: AudioFocusRequest? = null
-  private var hasAudioFocus: Boolean = false
   var wasPlayingBeforeFocusLoss: Boolean = false
     private set
 
@@ -30,22 +29,20 @@ class AudioFocusManager(
     when (focusChange) {
       AudioManager.AUDIOFOCUS_GAIN -> {
         log("Focus gained")
-        hasAudioFocus = true
-        if (wasPlayingBeforeFocusLoss) {
-          onResume()
-          wasPlayingBeforeFocusLoss = false
-        }
+        val resume = wasPlayingBeforeFocusLoss
+        cancelPendingResume()
+        if (resume) onResume()
       }
       AudioManager.AUDIOFOCUS_LOSS -> {
         log("Focus lost permanently")
-        hasAudioFocus = false
-        wasPlayingBeforeFocusLoss = !isPaused()
+        cancelPendingResume()
         onPause()
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
         log("Focus lost transiently")
-        hasAudioFocus = false
-        wasPlayingBeforeFocusLoss = !isPaused()
+        // A second transient notification must not erase the intent saved
+        // before the first notification paused playback.
+        wasPlayingBeforeFocusLoss = wasPlayingBeforeFocusLoss || !isPaused()
         onPause()
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -79,9 +76,9 @@ class AudioFocusManager(
       )
     }
 
-    hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-    PlayerDebugLog.d(TAG) { "Audio focus request result: $result, granted: $hasAudioFocus" }
-    return hasAudioFocus
+    val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    PlayerDebugLog.d(TAG) { "Audio focus request result: $result, granted: $granted" }
+    return granted
   }
 
   fun abandonAudioFocus() {
@@ -95,7 +92,10 @@ class AudioFocusManager(
       audioManager.abandonAudioFocus(audioFocusChangeListener)
     }
 
-    hasAudioFocus = false
+    cancelPendingResume()
+  }
+
+  fun cancelPendingResume() {
     wasPlayingBeforeFocusLoss = false
   }
 

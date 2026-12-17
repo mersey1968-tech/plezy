@@ -59,6 +59,17 @@ class ObservingLoadControlTest {
   }
 
   @Test
+  fun unselectedRendererSlotsReachTheDelegateUnchanged() {
+    val delegate = FakeLoadControl()
+    val observing = ObservingLoadControl(delegate)
+    val selections = arrayOfNulls<androidx.media3.exoplayer.trackselection.ExoTrackSelection>(2)
+    observing.onTracksSelected(
+      delegate.lastParameters, androidx.media3.exoplayer.source.TrackGroupArray.EMPTY, selections
+    )
+    assertSame(selections, delegate.lastTrackSelections)
+  }
+
+  @Test
   fun otherCallsReachTheDelegate() {
     val delegate = loadControl()
     val observing = ObservingLoadControl(delegate)
@@ -78,6 +89,7 @@ class ObservingLoadControlTest {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class FakeLoadControl : LoadControl {
   var startPlayback = false
+  var lastTrackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection?>? = null
 
   val lastParameters: LoadControl.Parameters = LoadControl.Parameters(
     androidx.media3.exoplayer.analytics.PlayerId.UNSET,
@@ -108,8 +120,8 @@ private class FakeLoadControl : LoadControl {
   override fun onTracksSelected(
     parameters: LoadControl.Parameters,
     trackGroups: androidx.media3.exoplayer.source.TrackGroupArray,
-    trackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection>
-  ) = Unit
+    trackSelections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection?>
+  ) { lastTrackSelections = trackSelections }
 
   override fun onStopped(playerId: androidx.media3.exoplayer.analytics.PlayerId) = Unit
 

@@ -104,6 +104,31 @@ class FrameRateManagerRestoreTest {
   }
 
   @Test
+  fun inheritedDisplayModeCanBeRestoredByTheReplacement() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val outgoing = buildManager(activity)
+    val incoming = buildManager(activity)
+    outgoing.setVideoFrameRate(23.976f, 0L, 0L) { }
+    applyPreferredMode(activity, 7)
+    outgoing.releasePending()
+    assertEquals(7, preferredModeId(activity))
+    incoming.clearVideoFrameRate()
+    assertEquals(0, preferredModeId(activity))
+  }
+
+  @Test
+  fun releasingAfterHdrClearPreservesTheDeferredRestore() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val manager = buildManager(activity)
+    applyPreferredMode(activity, 7)
+    manager.clearVideoFrameRate(hdrActive = true)
+    manager.releasePending()
+    assertEquals(7, preferredModeId(activity))
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+    assertEquals(0, preferredModeId(activity))
+  }
+
+  @Test
   fun hdrClearWithNoAppliedModePostsNoRestore() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     val manager = buildManager(activity)

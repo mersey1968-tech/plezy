@@ -106,6 +106,54 @@ class FrameRateManagerSwitchTest {
   }
 
   @Test
+  fun reachingTheTargetBrieflyDoesNotCountAsASettledSwitch() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)
+    val manager = buildManager(activity)
+    request(manager, 23.976f)
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz23976.modeId, hz60, hz23976)
+    idle(1000)
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)
+    idle(700)
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz23976.modeId, hz60, hz23976)
+    idle(1000)
+    assertEquals(emptyList<Boolean>(), completions)
+    idle(1100)
+    assertEquals(listOf(true), completions)
+  }
+
+  @Test
+  fun silentlyLandedTargetStillGetsTheFullSettlePeriod() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)
+    val manager = buildManager(activity)
+    request(manager, 23.976f)
+    // Simulate a missed event, but keep the watchdog and pending request.
+    val listener = FrameRateManager::class.java.getDeclaredField("displayListener")
+      .apply { isAccessible = true }.get(manager) as android.hardware.display.DisplayManager.DisplayListener
+    val displays = activity.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+    displays.unregisterDisplayListener(listener)
+    idle(4900)
+    setDisplayModes(Display.DEFAULT_DISPLAY, hz23976.modeId, hz60, hz23976)
+    idle(200)
+    assertEquals(emptyList<Boolean>(), completions)
+    idle(2000)
+    assertEquals(listOf(true), completions)
+  }
+
+  @Test
+  fun aNewAlreadyMatchingRequestCancelsTheOldSwitch() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)
+    val manager = buildManager(activity)
+    request(manager, 23.976f)
+    request(manager, 60f)
+    assertEquals(listOf(false, false), completions)
+    idle(8000)
+    assertEquals(listOf(false, false), completions)
+  }
+
+  @Test
   fun aDisplayThatIgnoresTheRequestCompletesUnswitchedFromTheWatchdog() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     setDisplayModes(Display.DEFAULT_DISPLAY, 0, hz60, hz23976)

@@ -7,7 +7,7 @@ import androidx.media3.common.PlaybackException
  *
  * A video format that has already rendered a frame is known to be supported. A
  * later decoder failure can therefore be retried in ExoPlayer before the
- * session falls back to mpv. Cold-start failures still use the normal fallback,
+ * session falls back to mpv. Cold-start failures use their separate bounded recovery and normal fallback,
  * while consecutive and per-media caps prevent reload loops.
  */
 internal object VideoDecoderRecoveryPolicy {

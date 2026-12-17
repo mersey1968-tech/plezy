@@ -44,10 +44,12 @@ class _ShiningPictureSheetState extends State<ShiningPictureSheet> {
     setState(() => busy = true);
     try {
       await settings.write(SettingsService.shiningHdrOutput, !hdr);
-      if (mounted) setState(() {
-        hdr = !hdr;
-        status = 'Saved — output changes on next playback';
-      });
+      if (mounted) {
+        setState(() {
+          hdr = !hdr;
+          status = 'Saved — output changes on next playback';
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => status = 'Unable to save HDR setting');
     } finally {

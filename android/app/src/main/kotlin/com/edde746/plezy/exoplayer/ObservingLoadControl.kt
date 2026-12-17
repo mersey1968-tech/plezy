@@ -76,7 +76,7 @@ class ObservingLoadControl(private val delegate: LoadControl) : LoadControl {
   override fun onTracksSelected(
     parameters: LoadControl.Parameters,
     trackGroups: TrackGroupArray,
-    trackSelections: Array<out ExoTrackSelection>
+    trackSelections: Array<out ExoTrackSelection?>
   ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
 
   override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
