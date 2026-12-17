@@ -52,16 +52,7 @@ extension _PlexVideoControlsKeyEventMethods on _PlexVideoControlsState {
   /// while a physical-keyboard Enter leaves focus where it is — activation is
   /// not a request to start navigating.
   void _activatePlayerSurfaceSelect(KeyEvent event) {
-    final requestFocus = eventRequestsFocusNavigation(event, focused: _focusNode);
-    // Shield OK first reveals the OSD without altering playback. Once
-    // visible, the surface toggles playback; deliberately focused OSD
-    // buttons retain their own actions (including Skip Credits).
-    if (PlatformDetector.isTV()) {
-      final wasVisible = _showControls;
-      _showControlsWithFocus(requestFocus: true);
-      if (wasVisible && widget.canControl) unawaited(_playOrPause());
-      return;
-    }
+    final requestFocus = PlatformDetector.isTV() || eventRequestsFocusNavigation(event, focused: _focusNode);
     if (!widget.canControl) {
       _showControlsWithFocus(requestFocus: requestFocus);
       return;
