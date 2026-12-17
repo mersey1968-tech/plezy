@@ -1555,7 +1555,6 @@ class SettingsService extends BaseSharedPreferencesService {
     specialsOrdering,
     useExoPlayer,
     startupSection,
-    showExploreTab,
     showDownloadsTab,
     alwaysKeepSidebarOpen,
     librariesSectionExpanded,
@@ -1647,6 +1646,8 @@ class SettingsService extends BaseSharedPreferencesService {
   /// per-device state plus user-authored player configuration, none of which
   /// should travel between installations.
   static final List<Pref<Object?>> _resetOnlyPrefs = [
+    // Explore is intentionally unavailable in B54; do not export/import its obsolete toggle.
+    showExploreTab,
     customDownloadPathType,
     mediaVersionPreferences,
     localLastPlayedAt,

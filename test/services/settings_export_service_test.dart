@@ -40,6 +40,16 @@ void main() {
   });
 
   group('portable settings registry', () {
+    test('the retired Explore toggle is excluded without breaking the settings backup', () async {
+      final prefs = await BaseSharedPreferencesService.sharedCache();
+      await prefs.setBool('show_explore_tab', true);
+      await prefs.setInt('subtitle_font_size', 24);
+      final out = SettingsExportService.buildExportMap(prefs, currentUserUuid: 'alice');
+      final exported = out['prefs'] as Map<String, dynamic>;
+      expect(exported, isNot(contains('show_explore_tab')));
+      expect(exported['subtitle_font_size'], {'type': 'int', 'value': 24});
+    });
+
     test('exports scalar and JSON-backed values and strips only the active-user library scope', () async {
       final prefs = await BaseSharedPreferencesService.sharedCache();
       await prefs.setBool('enable_hardware_decoding', true);
