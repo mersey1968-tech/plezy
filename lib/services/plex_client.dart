@@ -1704,8 +1704,10 @@ class PlexClient
 
     try {
       final response = await _getWithFailover(
-        '/library/metadata/${missingByOwner.keys.join(',')}',
+        '/library/metadata/${missingByOwner.keys.map(Uri.encodeComponent).join(',')}',
+        queryParameters: {'includeOptionalElements': 'Image'},
         allowEndpointFailover: false,
+        timeout: const Duration(seconds: 3),
       );
       final metadata = _getMediaContainer(response)?['Metadata'] as List? ?? const [];
       final logosByKey = <String, String>{};
