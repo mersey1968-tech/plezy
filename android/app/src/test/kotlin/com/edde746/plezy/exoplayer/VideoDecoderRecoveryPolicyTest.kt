@@ -72,6 +72,43 @@ class VideoDecoderRecoveryPolicyTest {
   }
 
   @Test
+  fun coldUhdRetryIsOneShotAndOnlyForUnrenderedActiveUhdVod() {
+    fun allowed(uhd: Boolean = true, rendered: Boolean = false, used: Boolean = false,
+      play: Boolean = true, visible: Boolean = true, live: Boolean = false) =
+      VideoDecoderRecoveryPolicy.canRetryColdUhdStartup(uhd, rendered, used, play, visible, live)
+    assertTrue(allowed())
+    assertFalse(allowed(uhd = false))
+    assertFalse(allowed(rendered = true))
+    assertFalse(allowed(used = true))
+    assertFalse(allowed(play = false))
+    assertFalse(allowed(visible = false))
+    assertFalse(allowed(live = true))
+  }
+
+  @Test
+  fun surfaceWaitOnlyAppliesToUnreadyUhdAndHasABoundedDeadline() {
+    assertTrue(VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(true, false, 0))
+    assertTrue(VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(true, false, 4999))
+    assertFalse(VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(true, false, 5000))
+    assertFalse(VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(true, true, 0))
+    assertFalse(VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(false, false, 0))
+  }
+
+  @Test
+  fun coldUhdStallRequiresContinuousReadinessAndNoProgress() {
+    val monitor = VideoDecoderRecoveryPolicy.ColdStartupStallMonitor()
+    assertFalse(monitor.update(0, 1000, true, false))
+    assertFalse(monitor.update(20000, 1000, true, true))
+    assertFalse(monitor.update(25999, 1000, true, true))
+    assertTrue(monitor.update(26000, 1000, true, true))
+    assertFalse(monitor.update(26001, 1250, true, true))
+    assertFalse(monitor.update(32001, 1250, false, true))
+    assertFalse(monitor.update(50000, 1250, true, true))
+    assertFalse(monitor.update(55999, 1250, true, true))
+    assertTrue(monitor.update(56000, 1250, true, true))
+  }
+
+  @Test
   fun sustainedPlaybackRequiresAFrameAndForwardProgress() {
     assertFalse(
       VideoDecoderRecoveryPolicy.hasSustainedPlayback(

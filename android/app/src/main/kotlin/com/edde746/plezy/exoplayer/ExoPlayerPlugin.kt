@@ -75,7 +75,8 @@ class ExoPlayerPlugin :
     val isLive: Boolean,
     val externalSubtitles: List<Map<String, Any?>>?,
     val contentFrameRate: Float,
-    private val result: MethodChannel.Result?
+    private val result: MethodChannel.Result?,
+    val nativeUhdSourceHint: Boolean = false
   ) {
     private val completed = AtomicBoolean(false)
 
@@ -441,7 +442,8 @@ class ExoPlayerPlugin :
       isLive = isLive,
       externalSubtitles = externalSubtitles?.map { it.toMap() },
       contentFrameRate = contentFrameRate,
-      result = result
+      result = result,
+      nativeUhdSourceHint = call.argument<Boolean>("nativeUhdSourceHint") == true
     )
     terminalEventGeneration = null
     currentExternalSubtitles = request.externalSubtitles
@@ -501,7 +503,8 @@ class ExoPlayerPlugin :
         mediaGeneration = request.mediaGeneration,
         isLive = isLive,
         externalSubtitleList = request.externalSubtitles,
-        contentFrameRate = request.contentFrameRate
+        contentFrameRate = request.contentFrameRate,
+        nativeUhdSourceHint = request.nativeUhdSourceHint
       )
       request.success()
     }

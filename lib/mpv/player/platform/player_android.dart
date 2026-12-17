@@ -27,6 +27,7 @@ class PlayerAndroid extends PlayerBase {
   /// must be known before the native side settles tunneling for that item.
   double? _contentFrameRate;
   bool _shiningPreloadEligible = false;
+  bool _nativeUhdSourceHint = false;
 
   /// The native plugin switched from ExoPlayer to its mpv fallback for this
   /// session. Sticky for the instance lifetime, mirroring the native flag
@@ -219,6 +220,7 @@ class PlayerAndroid extends PlayerBase {
         'hasStartPosition': hasStartPosition,
         'autoPlay': play,
         'isLive': isLive,
+        'nativeUhdSourceHint': _nativeUhdSourceHint && !isLive,
         if (_contentFrameRate != null) 'contentFrameRate': _contentFrameRate,
         if (externalSubtitles != null && externalSubtitles.isNotEmpty)
           'externalSubtitles': externalSubtitles
@@ -336,6 +338,9 @@ class PlayerAndroid extends PlayerBase {
         break;
       case 'shining-preload-eligible':
         _shiningPreloadEligible = value == 'yes';
+        break;
+      case 'native-uhd-source-hint':
+        _nativeUhdSourceHint = value == 'yes';
         break;
       case 'content-frame-rate':
         final fps = double.tryParse(value);

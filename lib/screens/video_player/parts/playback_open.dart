@@ -1115,6 +1115,10 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
           (displayCriteria?.doviProfile ?? 0) == 0 && width > 0 && width <= 1920 &&
           height > 0 && height <= 1080 && (width >= 960 || height >= 540);
       await currentPlayer.setProperty('shining-preload-eligible', eligible ? 'yes' : 'no');
+      await currentPlayer.setProperty(
+        'native-uhd-source-hint',
+        !result.isTranscoding && PlayerOutputFormat.isUhdSource(width, height) ? 'yes' : 'no',
+      );
     }
 
     final frameRatePlan = await _prepareFrameRateForOpen(

@@ -84,6 +84,7 @@ import com.edde746.plezy.shared.AudioFocusManager
 import com.edde746.plezy.shared.DeviceQuirks
 import com.edde746.plezy.shared.FlutterOverlayHelper
 import com.edde746.plezy.shared.FrameRateManager
+import com.edde746.plezy.shared.DisplayModeSelector
 import com.edde746.plezy.shared.PlayerSurfaceHost
 import com.edde746.plezy.shared.SurfacePlayerCore
 import java.util.concurrent.Executors
@@ -275,6 +276,11 @@ class ExoPlayerCore(private val activity: Activity) :
   @Volatile private var disposing: Boolean = false
   private var pendingStartPositionMs: Long = 0L
   private var pendingPlayWhenReady: Boolean? = null
+  private var nativeUhdSourceHint = false
+  private var nativeUhdStartupRetryUsed = false
+  private var nativeUhdStartPositionMs = 0L
+  private var nativeSurfaceWaitRunnable: Runnable? = null
+  private val coldUhdStartupStall = VideoDecoderRecoveryPolicy.ColdStartupStallMonitor()
 
   // Frame watchdog: detects black screen (audio plays but 0 video frames rendered)
   private var frameWatchdogRunnable: Runnable? = null
@@ -969,8 +975,12 @@ class ExoPlayerCore(private val activity: Activity) :
       audioFocusManager = AudioFocusManager(
         context = activity,
         handler = handler,
-        onPause = { if (isInitialized) exoPlayer?.pause() },
-        onResume = { if (isInitialized) exoPlayer?.play() },
+        onPause = { if (isInitialized) {
+          if (nativeSurfaceWaitRunnable != null) pendingPlayWhenReady = false else exoPlayer?.pause()
+        } },
+        onResume = { if (isInitialized) {
+          if (nativeSurfaceWaitRunnable != null) pendingPlayWhenReady = true else exoPlayer?.play()
+        } },
         isPaused = { exoPlayer?.isPlaying != true },
         log = { emitLog("debug", "audio", it) }
       )
@@ -1382,6 +1392,14 @@ class ExoPlayerCore(private val activity: Activity) :
       override fun run() {
         if (isInitialized && exoPlayer != null) {
           val player = exoPlayer!!
+          if (nativeSurfaceWaitRunnable != null) {
+            handler.postDelayed(this, 250)
+            return
+          }
+          if (!hasRenderedVideoFrameForMedia && !nativeUhdStartupRetryUsed && checkColdUhdStartupStall(player)) {
+            handler.postDelayed(this, 250)
+            return
+          }
           val currentPosition = player.currentPosition
           val duration = player.duration
           val bufferedPosition = player.bufferedPosition
@@ -1721,6 +1739,13 @@ class ExoPlayerCore(private val activity: Activity) :
     cancelBufferingStallWatchdog()
     emitSeekable(false, force = true)
 
+    // Before considering a conversion, give a cold native UHD decoder one
+    // unchanged restart for transient decoder failures.
+    val failedVideoFormat = (error as? ExoPlaybackException)?.rendererFormat
+    if (VideoDecoderRecoveryPolicy.isTransientVideoDecoderError(
+        error.errorCode, failedVideoFormat?.sampleMimeType?.startsWith("video/") == true
+      ) && tryNativeUhdStartupRetry("decoder error ${error.errorCode}")) return
+
     // If native DV7 failed, retry with conversion before falling to MPV
     if (error.errorCode in 4001..4005 && retryWithDvConversion("decoder error ${error.errorCode}")) return
 
@@ -1847,8 +1872,52 @@ class ExoPlayerCore(private val activity: Activity) :
     return false
   }
 
-  private fun retryVideoDecoderInPlace(reason: String): Boolean {
-    if (!VideoDecoderRecoveryPolicy.canRetryRuntimeFailure(
+  private fun isNativeUhdSource(player: ExoPlayer): Boolean {
+    val format = player.videoFormat ?: currentVideoFormat
+    return if (format != null && format.width > 0 && format.height > 0) {
+      DisplayModeSelector.isUhdSource(format.width, format.height)
+    } else nativeUhdSourceHint
+  }
+
+  private fun mayRetryNativeUhdStartup(player: ExoPlayer): Boolean =
+    !disposing && !hasRenderedVideoFrameForMedia && !nativeUhdStartupRetryUsed &&
+      terminalErrorGeneration != currentMediaGeneration &&
+      player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+      nativeSurfaceWaitRunnable == null && !shiningPreloadPending && !shiningStartupHeld && shiningView == null &&
+      VideoDecoderRecoveryPolicy.canRetryColdUhdStartup(
+        isNativeUhdSource(player), hasRenderedVideoFrameForMedia, nativeUhdStartupRetryUsed,
+        player.playWhenReady, currentVisible, currentMediaIsLive
+      )
+
+  private fun tryNativeUhdStartupRetry(reason: String): Boolean {
+    val player = exoPlayer ?: return false
+    if (!mayRetryNativeUhdStartup(player)) return false
+    return retryVideoDecoderInPlace(reason, coldUhd = true)
+  }
+
+  private fun checkColdUhdStartupStall(player: ExoPlayer): Boolean {
+    if (!mayRetryNativeUhdStartup(player)) {
+      coldUhdStartupStall.reset()
+      return false
+    }
+    // A mode/surface that is not yet valid or a starved loader is not evidence
+    // of a stuck renderer. The existing buffering watchdog covers long reads.
+    val playingState = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
+    val selectedVideo = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+    val aheadMs = player.bufferedPosition - player.currentPosition
+    val dataReady = player.playbackState == Player.STATE_READY ||
+      observingLoadControl?.startPlaybackVerdict == true ||
+      (!player.isLoading && aheadMs > 0) || aheadMs >= BufferingStallPolicy.MIN_BUFFER_AHEAD_MS
+    if (!coldUhdStartupStall.update(
+        android.os.SystemClock.uptimeMillis(), player.currentPosition,
+        playingState && selectedVideo && surfaceView?.holder?.surface?.isValid == true,
+        dataReady
+      )) return false
+    return tryNativeUhdStartupRetry("cold UHD startup has data but no first frame or clock progress")
+  }
+
+  private fun retryVideoDecoderInPlace(reason: String, coldUhd: Boolean = false): Boolean {
+    if (!coldUhd && !VideoDecoderRecoveryPolicy.canRetryRuntimeFailure(
         hasRenderedVideoFrameForMedia,
         videoDecoderRecoveryConsecutiveAttempts,
         videoDecoderRecoveryTotalAttempts
@@ -1859,7 +1928,8 @@ class ExoPlayerCore(private val activity: Activity) :
 
     val player = exoPlayer ?: return false
     val uri = currentMediaUri ?: return false
-    val savedPosition = maxOf(player.currentPosition, effectivePosition)
+    if (coldUhd && !mayRetryNativeUhdStartup(player)) return false
+    val savedPosition = if (coldUhd) nativeUhdStartPositionMs else maxOf(player.currentPosition, effectivePosition)
     val savedPlayWhenReady = player.playWhenReady
     val previousDecoder = decoderInitName
     pendingTrackRestore = pendingTrackRestore ?: captureTrackRestore()?.also { restore ->
@@ -1871,9 +1941,14 @@ class ExoPlayerCore(private val activity: Activity) :
       )
     }
 
-    videoDecoderRecoveryConsecutiveAttempts++
-    videoDecoderRecoveryTotalAttempts++
-    videoDecoderRecoveryPositionMs = savedPosition
+    if (coldUhd) {
+      nativeUhdStartupRetryUsed = true
+      coldUhdStartupStall.reset()
+    } else {
+      videoDecoderRecoveryConsecutiveAttempts++
+      videoDecoderRecoveryTotalAttempts++
+      videoDecoderRecoveryPositionMs = savedPosition
+    }
     pendingStartPositionMs = savedPosition
     pendingPlayWhenReady = savedPlayWhenReady
     decoderInitName = null
@@ -1892,17 +1967,26 @@ class ExoPlayerCore(private val activity: Activity) :
     emitLog(
       "warn",
       "video-recovery",
-      "Retrying warm decoder in ExoPlayer " +
+      "Retrying ${if (coldUhd) "cold UHD native startup" else "warm decoder"} in ExoPlayer " +
         "(consecutive=$videoDecoderRecoveryConsecutiveAttempts/${VideoDecoderRecoveryPolicy.MAX_CONSECUTIVE_ATTEMPTS}, " +
         "total=$videoDecoderRecoveryTotalAttempts/${VideoDecoderRecoveryPolicy.MAX_ATTEMPTS_PER_MEDIA}) at ${savedPosition}ms; " +
         "reason=$reason, decoder=${previousDecoder ?: "unknown"}"
     )
 
-    setCurrentMediaSource(player, uri, savedPosition)
-    player.prepare()
-    player.playWhenReady = savedPlayWhenReady
-    // See reloadCurrentMediaForDvMode: a same-state reload never re-arms the watchdog by itself.
-    armBufferingStallWatchdog()
+    if (coldUhd) {
+      // Explicitly stop the failed start before preparing the same native
+      // stream. Do not renegotiate HDMI, change DV conversion, or alter audio.
+      player.playWhenReady = false
+      player.stop()
+      surfaceView?.let { player.setVideoSurfaceView(it) }
+      prepareNativeSourceWhenReady(player, uri, savedPosition, savedPlayWhenReady, true)
+    } else {
+      setCurrentMediaSource(player, uri, savedPosition)
+      player.prepare()
+      player.playWhenReady = savedPlayWhenReady
+      // A same-state reload never re-arms the watchdog by itself.
+      armBufferingStallWatchdog()
+    }
     return true
   }
 
@@ -3475,6 +3559,7 @@ class ExoPlayerCore(private val activity: Activity) :
       val mediaGeneration = mediaGenerationAt(eventTime) ?: return
       if (mediaGeneration != currentMediaGeneration) return
       hasRenderedVideoFrameForMedia = true
+      coldUhdStartupStall.reset()
       if (shiningPreload != null && !shiningPreloadPending) releaseShiningPreload()
       if (claimPlaybackOutputReady()) {
         emitLog("debug", "decoder-hang", "First frame rendered — decoder OK")
@@ -3515,6 +3600,7 @@ class ExoPlayerCore(private val activity: Activity) :
         emitLog("warn", "fallback", "Decoder hang: $decoderName queued $inputQueued buffers, 0 output after ${DECODER_HANG_TIMEOUT_MS}ms")
         stopFrameWatchdog()
         cancelDecoderHangCheck()
+        if (tryNativeUhdStartupRetry("decoder hang: $decoderName")) return@Runnable
         if (retryWithDvConversion("decoder hang: $decoderName")) return@Runnable
         if (retryVideoDecoderInPlace("decoder hang: $decoderName")) return@Runnable
         requestFormatFallback(
@@ -3595,6 +3681,7 @@ class ExoPlayerCore(private val activity: Activity) :
         if (elapsed >= WATCHDOG_TIMEOUT_MS && player.isPlaying && hasVideoTrack) {
           emitLog("warn", "watchdog", "0 frames rendered after ${elapsed}ms — triggering fallback")
           stopFrameWatchdog()
+          if (tryNativeUhdStartupRetry("watchdog: black screen after ${elapsed}ms")) return
           if (retryWithDvConversion("watchdog: black screen after ${elapsed}ms")) return
           if (retryVideoDecoderInPlace("black screen after ${elapsed}ms")) return
           // Trigger fallback via the same delegate path as player errors
@@ -3818,6 +3905,9 @@ class ExoPlayerCore(private val activity: Activity) :
         "tunneling=$currentTunneledPlayback, lastSinkError=${sinkError ?: "none"})"
     )
 
+    // A silent cold UHD start gets one same-format native retry first.
+    if (tryNativeUhdStartupRetry("buffering stall after ${stalledMs}ms")) return
+
     // A sink error with no exception behind it is the shape media3 absorbs, so take the audio
     // path off bitstream. Without one, the reload alone is the unstick.
     if (recoverAudioOutputInPlace(
@@ -3853,6 +3943,57 @@ class ExoPlayerCore(private val activity: Activity) :
 
   // Public API
 
+  private fun cancelNativeSurfaceWait() {
+    nativeSurfaceWaitRunnable?.let { handler.removeCallbacks(it) }
+    nativeSurfaceWaitRunnable = null
+  }
+
+  /**
+   * SurfaceView becomes visible immediately before open, but its native
+   * surface may still be created asynchronously. On UHD, wait for a usable
+   * surface before preparing the decoder/audio sink. No delay on a ready
+   * surface, and a bounded wait when Android does not report one.
+   */
+  private fun prepareNativeSourceWhenReady(
+    player: ExoPlayer, uri: String, positionMs: Long, autoPlay: Boolean, isUhd: Boolean
+  ) {
+    cancelNativeSurfaceWait()
+    if (!VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(isUhd, surfaceView?.holder?.surface?.isValid == true, 0L)) {
+      setCurrentMediaSource(player, uri, positionMs)
+      player.prepare()
+      player.playWhenReady = autoPlay
+      armBufferingStallWatchdog()
+      return
+    }
+    val generation = currentMediaGeneration
+    val started = android.os.SystemClock.uptimeMillis()
+    player.playWhenReady = false
+    if (player.playbackState != Player.STATE_IDLE) player.stop()
+    pendingStartPositionMs = positionMs
+    pendingPlayWhenReady = autoPlay
+    val check = object : Runnable {
+      override fun run() {
+        if (nativeSurfaceWaitRunnable !== this || disposing || generation != currentMediaGeneration ||
+          exoPlayer !== player) return
+        val ready = surfaceView?.holder?.surface?.isValid == true
+        if (VideoDecoderRecoveryPolicy.waitForNativeUhdSurface(true, ready, android.os.SystemClock.uptimeMillis() - started)) {
+          handler.postDelayed(this, 50L)
+          return
+        }
+        nativeSurfaceWaitRunnable = null
+        val target = pendingStartPositionMs
+        val play = pendingPlayWhenReady == true
+        emitLog("info", "uhd-startup", "Native surface wait finished (valid=$ready)")
+        setCurrentMediaSource(player, uri, target)
+        player.prepare()
+        player.playWhenReady = play
+        armBufferingStallWatchdog()
+      }
+    }
+    nativeSurfaceWaitRunnable = check
+    handler.post(check)
+  }
+
   fun open(
     uri: String,
     headers: Map<String, String>?,
@@ -3861,7 +4002,8 @@ class ExoPlayerCore(private val activity: Activity) :
     mediaGeneration: Int,
     isLive: Boolean = false,
     externalSubtitleList: List<Map<String, Any?>>? = null,
-    contentFrameRate: Float = -1f
+    contentFrameRate: Float = -1f,
+    nativeUhdSourceHint: Boolean = false
   ) {
     if (!isInitialized) return
 
@@ -3872,6 +4014,11 @@ class ExoPlayerCore(private val activity: Activity) :
     resumeStallRecoveryCount = 0
     loggedResumeStallCap = false
 
+    cancelNativeSurfaceWait()
+    coldUhdStartupStall.reset()
+    this.nativeUhdSourceHint = nativeUhdSourceHint && !isLive
+    nativeUhdStartupRetryUsed = false
+    nativeUhdStartPositionMs = startPositionMs
     cancelShiningStartupHold()
     releaseShiningPreload()
     // Known dimensions permit preloading when SDR tags are absent; the actual selected format is validated before handoff.
@@ -4020,14 +4167,10 @@ class ExoPlayerCore(private val activity: Activity) :
       val source = if (shiningPreloadEligibleHint && !isLive && shiningProfile != 0 && !activity.isInPictureInPictureMode) buildPlaybackMediaSource(uri) else null
       val preloading = source != null && startShiningPreload(this, source, startPositionMs, autoPlay)
       if (!preloading) {
-        setCurrentMediaSource(this, uri, startPositionMs)
-        prepare()
-        playWhenReady = autoPlay
+        prepareNativeSourceWhenReady(this, uri, startPositionMs, autoPlay, this@ExoPlayerCore.nativeUhdSourceHint)
       }
-      // Same reason as the recovery reloads: replacing the source while the previous item was
-      // already buffering produces no state change, so nothing would arm the watchdog for this
-      // generation. The runnable cancels itself as soon as the player is not buffering.
-      armBufferingStallWatchdog()
+      // The preload handoff or native preparation arms the buffer watchdog
+      // only once the actual new source has been submitted.
     }
 
     val sourceLabel = if (isLive) "live HLS" else "media"
@@ -4297,18 +4440,23 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun play() {
+    if (nativeSurfaceWaitRunnable != null) { pendingPlayWhenReady = true; return }
     if (shiningPreloadPending || shiningStartupHeld) { shiningPreloadPlay = true; return }
     pendingPlayWhenReady = null
     exoPlayer?.play()
   }
 
   fun pause() {
+    if (nativeSurfaceWaitRunnable != null) { pendingPlayWhenReady = false; return }
+    coldUhdStartupStall.reset()
     if (shiningPreloadPending || shiningStartupHeld) { shiningPreloadPlay = false; return }
     pendingPlayWhenReady = null
     exoPlayer?.pause()
   }
 
   fun stop() {
+    cancelNativeSurfaceWait()
+    coldUhdStartupStall.reset()
     cancelShiningStartupHold()
     releaseShiningPreload()
     detachShining()
@@ -4324,6 +4472,15 @@ class ExoPlayerCore(private val activity: Activity) :
 
   fun seekTo(positionMs: Long) {
     val player = exoPlayer ?: return
+    if (nativeSurfaceWaitRunnable != null) {
+      pendingStartPositionMs = positionMs.coerceAtLeast(0L)
+      nativeUhdStartPositionMs = pendingStartPositionMs
+      lastPosition = pendingStartPositionMs
+      lastKnownGoodPositionMs = pendingStartPositionMs
+      delegate?.onPropertyChange("time-pos", pendingStartPositionMs / 1000.0)
+      return
+    }
+    coldUhdStartupStall.reset()
     val durationMs = player.duration
     val clampedPositionMs = if (!currentMediaIsLive && durationMs != C.TIME_UNSET && durationMs > 0L) {
       positionMs.coerceIn(0L, durationMs)
@@ -4334,6 +4491,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // from open/reload recovery re-seek back over an early seek near zero once
     // ExoPlayer reports STATE_READY.
     pendingStartPositionMs = 0L
+    if (!hasRenderedVideoFrameForMedia) nativeUhdStartPositionMs = clampedPositionMs
     shiningView?.resetDisplayTiming()
     player.seekTo(clampedPositionMs)
     lastPosition = clampedPositionMs
@@ -4891,6 +5049,8 @@ class ExoPlayerCore(private val activity: Activity) :
     cancelResumeStallWatchdog()
     cancelBufferingStallWatchdog()
     stopPositionUpdates()
+    cancelNativeSurfaceWait()
+    coldUhdStartupStall.reset()
     handler.removeCallbacksAndMessages(null)
     // releasePending (not clearVideoFrameRate): on the ExoPlayer→MPV fallback
     // path, dispose runs after the rate switch has been applied — clearing

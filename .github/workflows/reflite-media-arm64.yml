@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup, reflite-b54-uhd-cold-start]
   workflow_dispatch:
 permissions:
   contents: read
@@ -112,7 +112,7 @@ jobs:
         run: flutter test test/android/network_security_config_test.dart
       - name: Verify native display-mode selection, confirmation and audio policy
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.shared.DisplayModeSelectorTest' --tests 'com.edde746.plezy.shared.FrameRateManagerSwitchTest' --tests 'com.edde746.plezy.shared.FrameRateManagerRestoreTest' --tests 'com.edde746.plezy.exoplayer.AudioOutputPolicyTest' --tests 'com.edde746.plezy.exoplayer.IecCarrierSinkTest'
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.shared.DisplayModeSelectorTest' --tests 'com.edde746.plezy.shared.FrameRateManagerSwitchTest' --tests 'com.edde746.plezy.shared.FrameRateManagerRestoreTest' --tests 'com.edde746.plezy.exoplayer.AudioOutputPolicyTest' --tests 'com.edde746.plezy.exoplayer.IecCarrierSinkTest' --tests 'com.edde746.plezy.exoplayer.VideoDecoderRecoveryPolicyTest' --tests 'com.edde746.plezy.exoplayer.BufferingStallPolicyTest'
       - name: Build ARM64 release-mode test APK
         run: |
           flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2256 --build-name=2.26.0
