@@ -725,6 +725,7 @@ void main() {
         TvDetectionService.debugSetAppleTVOverride(null);
       });
 
+      await SettingsService.instance.write(SettingsService.playNextCountdown, 10);
       await withMockPlayerChannels(
         methodChannelName: 'com.plezy/mpv_player',
         eventChannelName: 'com.plezy/mpv_player/events',
@@ -809,6 +810,7 @@ void main() {
     // most often left at its Play Next prompt overnight.
     TvDetectionService.debugSetAppleTVOverride(true);
     addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
+    await SettingsService.instance.write(SettingsService.playNextCountdown, 10);
 
     await withMockPlayerChannels(
       methodChannelName: 'com.plezy/mpv_player',
@@ -873,6 +875,7 @@ void main() {
         TvDetectionService.debugReset();
       });
       await SettingsService.instance.write(SettingsService.autoPlayNextEpisode, autoPlay);
+      await SettingsService.instance.write(SettingsService.playNextCountdown, 10);
 
       try {
         await withMockPlayerChannels(
