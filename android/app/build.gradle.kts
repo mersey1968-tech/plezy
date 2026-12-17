@@ -404,6 +404,10 @@ android {
   testBuildType = (findProperty("plezy.testBuildType") as String?) ?: "debug"
 
   packaging {
+    resources {
+      // Coroutine debugger metadata is not needed by a release player.
+      excludes.add("DebugProbesKt.bin")
+    }
     jniLibs {
       // pickFirst only suppresses the duplicate libc++ merge error; the
       // sourceSets rule below makes the runtime the mpv-android AAR carries

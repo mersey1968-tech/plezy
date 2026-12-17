@@ -1,0 +1,84 @@
+name: B54 dependency and release residue audit
+on:
+  push:
+    branches: [reflite-b54-dependency-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Resolve exact Dart dependencies and reverse edges
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile --no-example
+          mkdir -p dependency-audit
+          flutter pub deps --json > dependency-audit/flutter-pub-deps.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          d = json.loads(Path("dependency-audit/flutter-pub-deps.json").read_text())
+          p = d["packages"]
+          names = ["hive_ce","drift","sqlite3","shared_preferences","crypto","cryptography","logger","logging","intl","slang","flutter_localizations","window_manager","dart_discord_presence","sentry","sentry_flutter","cached_network_image_ce","background_downloader"]
+          for n in names:
+              parents = sorted(x["name"] for x in p if n in x.get("dependencies", []))
+              package = next((x for x in p if x["name"] == n), {})
+              print(n, package.get("version"), package.get("kind"), "required by:", ", ".join(parents))
+          PY
+      - name: Trace application imports and native consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in hive_ce drift shared_preferences crypto cryptography logger logging intl slang slang_flutter window_manager dart_discord_presence sentry sentry_flutter; do
+            echo "===== $p ====="
+            git grep -n -E "(import|export).*package:$p/" -- lib android packages test || true
+          done | tee dependency-audit/dart-imports.txt
+          git grep -n -E 'CronetDataSource|CronetEngine|android.support.v4.media|org.apache.tika|DebugProbesKt|ENABLE_SENTRY|replay\.sessionSampleRate|replay\.onErrorSampleRate|profilesSampleRate' -- android lib .github/workflows | tee dependency-audit/native-consumers.txt || true
+          # Check SDK defaults from exactly the package version Flutter resolved.
+          python3 - <<'PY'
+          import json, pathlib, urllib.parse
+          config = pathlib.Path(".dart_tool/package_config.json").resolve()
+          for p in json.loads(config.read_text())["packages"]:
+              if p["name"] not in ("sentry_flutter", "sentry", "cached_network_image_ce"): continue
+              root = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(urllib.parse.urljoin(config.as_uri(), p["rootUri"])).path))
+              print("=== package", p["name"], "===")
+              if p["name"] == "cached_network_image_ce":
+                  print((root / "pubspec.yaml").read_text())
+              else:
+                  for f in (root / "lib").rglob("*.dart"):
+                      if "option" not in f.name and "replay" not in f.name: continue
+                      for i,line in enumerate(f.read_text().splitlines(),1):
+                          if any(k in line for k in ("sessionSampleRate", "onErrorSampleRate", "profilesSampleRate", "enableLogs", "enableMetrics", "maskAllText", "maskAllImages")):
+                              print(f.relative_to(root),i,line.strip())
+          PY
+      - name: Resolve native release dependency tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath > ../dependency-audit/android-release-runtime.txt
+          for dep in tika cronet sentry kotlinx-coroutines androidx.media; do
+            ./gradlew :app:dependencyInsight --configuration releaseRuntimeClasspath --dependency "$dep" | tee "../dependency-audit/insight-$dep.txt"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: B54-dependency-audit
+          path: dependency-audit/
+          if-no-files-found: error
