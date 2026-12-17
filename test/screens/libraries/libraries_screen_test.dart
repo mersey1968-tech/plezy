@@ -362,7 +362,7 @@ void main() {
       LibraryFilter(field: MediaFilterField.genre, values: ['Action']),
     ]);
   });
-  testWidgets('switching through the TV Recommended backdrop keeps sibling tabs mounted', (tester) async {
+  testWidgets('TV movie libraries open directly into Browse without a Recommended tab', (tester) async {
     TvDetectionService.debugSetAppleTVOverride(true);
     final client = _HubClient();
     final harness = await _Harness.create(
@@ -374,21 +374,11 @@ void main() {
     await harness.pump(tester, settle: false);
     await pumpRequestFrames(tester);
     final controller = harness.controller(tester);
-    expect(controller.index, LibraryTabType.recommended.index);
-
-    controller.index = LibraryTabType.browse.index;
-    await pumpRequestFrames(tester);
-    final browse = tester.state(find.byType(LibraryBrowseTab));
-    final loads = client.pageRequestCount;
-    expect(loads, greaterThan(0));
-
-    controller.index = LibraryTabType.recommended.index;
-    await pumpRequestFrames(tester);
-    controller.index = LibraryTabType.browse.index;
-    await pumpRequestFrames(tester);
-
-    expect(tester.state(find.byType(LibraryBrowseTab)), same(browse));
-    expect(client.pageRequestCount, loads, reason: 'a kept-alive tab must not reload');
+    expect(controller.length, 1);
+    expect(controller.index, 0);
+    expect(find.byType(LibraryBrowseTab), findsOneWidget);
+    expect(find.byType(LibraryRecommendedTab), findsNothing);
+    expect(client.pageRequestCount, greaterThan(0));
   });
 
   testWidgets('Recommended keeps navigation and selection through pending, failed and successful refreshes', (
@@ -713,7 +703,7 @@ void main() {
     expect(find.byTooltip(t.common.options), findsNothing);
   });
 
-  testWidgets('TV keeps Manage, Shuffle and Refresh direct', (tester) async {
+  testWidgets('TV direct Browse keeps the redundant library toolbar hidden', (tester) async {
     TvDetectionService.debugSetAppleTVOverride(true);
     final harness = await _Harness.create(
       _GatedPreferences({
@@ -727,7 +717,10 @@ void main() {
     await harness.pump(tester, viewport: const Size(960, 540));
 
     expect(tester.takeException(), isNull);
-    _expectActionOrder(tester, [t.libraries.manageLibraries, t.libraries.shuffleLibrary, t.common.refresh]);
+    expect(find.byType(LibraryBrowseTab), findsOneWidget);
+    expect(find.byTooltip(t.libraries.manageLibraries), findsNothing);
+    expect(find.byTooltip(t.libraries.shuffleLibrary), findsNothing);
+    expect(find.byTooltip(t.common.refresh), findsNothing);
     expect(find.byTooltip(t.libraries.libraryOptions), findsNothing);
     expect(find.byTooltip(t.common.options), findsNothing);
   });
