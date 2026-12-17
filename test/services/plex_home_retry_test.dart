@@ -347,6 +347,7 @@ void main() {
 
       final httpClient = _SequenceClient([
         (_) async => _jsonResponse(_continueWatchingEpisodePayload()),
+        (_) async => _jsonResponse(_episodeFramesPayload(['ep-1'])),
         (_) async => _jsonResponse(_showWithLogoPayload()),
       ]);
       final client = _continueWatchingTestClient(httpClient);
@@ -355,15 +356,20 @@ void main() {
       final items = await client.fetchContinueWatching(count: 10);
 
       expect(items.single.clearLogoPath, '/library/metadata/show-1/clearLogo/123');
-      expect(httpClient.requests.map((r) => r.url.path), ['/hubs', '/library/metadata/show-1']);
+      expect(items.single.thumbPath, '/library/metadata/ep-1/thumb/123');
+      expect(httpClient.requests.map((r) => r.url.path), ['/hubs', '/library/metadata/ep-1', '/library/metadata/show-1']);
+      expect(httpClient.requests.last.url.queryParameters['includeOptionalElements'], 'Image');
     });
 
-    test('movies and episodes with a logo cost no extra requests', () async {
+    test('movies and episodes with a logo need no show lookup', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       PlexApiCache.initialize(db);
       addTearDown(db.close);
 
-      final httpClient = _SequenceClient([(_) async => _jsonResponse(_continueWatchingWithLogosPayload())]);
+      final httpClient = _SequenceClient([
+        (_) async => _jsonResponse(_continueWatchingWithLogosPayload()),
+        (_) async => _jsonResponse(_episodeFramesPayload(['ep-2'])),
+      ]);
       final client = _continueWatchingTestClient(httpClient);
       addTearDown(client.close);
 
@@ -372,7 +378,7 @@ void main() {
       expect(items, hasLength(2));
       expect(items[0].clearLogoPath, '/library/metadata/movie-1/clearLogo/456');
       expect(items[1].clearLogoPath, '/library/metadata/show-2/clearLogo/789');
-      expect(httpClient.requests.single.url.path, '/hubs');
+      expect(httpClient.requests.map((r) => r.url.path), ['/hubs', '/library/metadata/ep-2']);
     });
 
     test('a failed show lookup never fails the shelf', () async {
@@ -382,6 +388,7 @@ void main() {
 
       final httpClient = _SequenceClient([
         (_) async => _jsonResponse(_continueWatchingEpisodePayload()),
+        (_) async => _jsonResponse(_episodeFramesPayload(['ep-1'])),
         (_) async => http.StreamedResponse(Stream.value(utf8.encode('Internal error')), 500),
       ]);
       final client = _continueWatchingTestClient(httpClient);
@@ -390,7 +397,7 @@ void main() {
       final items = await client.fetchContinueWatching(count: 10);
 
       expect(items.single.clearLogoPath, isNull);
-      expect(httpClient.requests, hasLength(2));
+      expect(httpClient.requests, hasLength(3));
     });
 
     test('two shows missing logos resolve in one bulk request', () async {
@@ -400,6 +407,7 @@ void main() {
 
       final httpClient = _SequenceClient([
         (_) async => _jsonResponse(_continueWatchingTwoEpisodesPayload()),
+        (_) async => _jsonResponse(_episodeFramesPayload(['ep-1', 'ep-3'])),
         (_) async => _jsonResponse(_showsWithLogosPayload()),
       ]);
       final client = _continueWatchingTestClient(httpClient);
@@ -409,7 +417,10 @@ void main() {
 
       expect(items[0].clearLogoPath, '/library/metadata/show-1/clearLogo/123');
       expect(items[1].clearLogoPath, '/library/metadata/show-2/clearLogo/456');
-      expect(httpClient.requests.map((r) => r.url.path), ['/hubs', '/library/metadata/show-1,show-2']);
+      expect(httpClient.requests.map((r) => r.url.path), [
+        '/hubs', '/library/metadata/ep-1,ep-3', '/library/metadata/show-1,show-2',
+      ]);
+      expect(httpClient.requests.last.url.queryParameters['includeOptionalElements'], 'Image');
     });
   });
 }
@@ -517,6 +528,15 @@ Map<String, dynamic> _continueWatchingWithLogosPayload() => {
           },
         ],
       },
+    ],
+  },
+};
+
+Map<String, dynamic> _episodeFramesPayload(List<String> keys) => {
+  'MediaContainer': {
+    'Metadata': [
+      for (final key in keys)
+        {'ratingKey': key, 'type': 'episode', 'title': 'Episode', 'thumb': '/library/metadata/$key/thumb/123'},
     ],
   },
 };
