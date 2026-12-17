@@ -38,6 +38,16 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('transient player feedback', () {
+    Finder seekFeedback() => find.byWidgetPredicate(
+      (widget) => widget is CinemaSeekFeedback || widget is DoubleTapFeedback,
+    );
+
+    Finder seekDistance(int seconds) => find.byWidgetPredicate(
+      (widget) =>
+          (widget is CinemaSeekFeedback && widget.seconds.value == seconds) ||
+          (widget is DoubleTapFeedback && widget.seconds.value == seconds),
+    );
+
     late _RecordingPlayer player;
     late PlayerChromeController chrome;
     late PlayerToastController toast;
@@ -151,8 +161,8 @@ void main() {
       await tester.pump();
 
       expect(chrome.controlsVisible, isFalse, reason: 'seeking must not cover the picture');
-      expect(find.byType(DoubleTapFeedback), findsOneWidget);
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekFeedback(), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
 
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
@@ -173,7 +183,7 @@ void main() {
         await tester.pump();
       }
 
-      expect(find.text('30s'), findsOneWidget);
+      expect(seekDistance(30), findsOneWidget);
       expect(chrome.controlsVisible, isFalse);
 
       await settleFeedback(tester);
@@ -186,14 +196,14 @@ void main() {
       await tester.pump();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
 
-      expect(find.text('10s'), findsOneWidget, reason: 'the reverse burst is counted on its own');
+      expect(seekDistance(10), findsOneWidget, reason: 'the reverse burst is counted on its own');
       expect(chrome.controlsVisible, isFalse);
 
       await settleFeedback(tester);
@@ -214,7 +224,7 @@ void main() {
         await tester.pump();
       }
 
-      expect(find.text('25s'), findsOneWidget, reason: 'the readout reports the distance travelled, not five steps');
+      expect(seekDistance(25), findsOneWidget, reason: 'the readout reports the distance travelled, not five steps');
       expect(player.seeks, [const Duration(seconds: 15), const Duration(seconds: 5), Duration.zero]);
       expect(chrome.controlsVisible, isFalse);
 
@@ -233,7 +243,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
 
-      expect(find.byType(DoubleTapFeedback), findsNothing);
+      expect(seekFeedback(), findsNothing);
       expect(player.seeks, isEmpty);
 
       // The other direction still travels, and starts its own count.
@@ -242,7 +252,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
 
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
       expect(player.seeks, [const Duration(seconds: 10)]);
 
       await settleFeedback(tester);
@@ -265,8 +275,8 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
 
-      expect(find.text('25s'), findsOneWidget);
-      expect(find.text('26s'), findsNothing);
+      expect(seekDistance(25), findsOneWidget);
+      expect(seekDistance(26), findsNothing);
       expect(player.seeks, [Duration.zero]);
 
       await settleFeedback(tester);
@@ -315,7 +325,7 @@ void main() {
       await tester.pump();
 
       expect(chrome.controlsVisible, isFalse);
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
       expect(player.seeks, [const Duration(minutes: 10, seconds: 10)]);
 
       await settleFeedback(tester);
@@ -334,7 +344,7 @@ void main() {
         await tester.pump();
       }
 
-      expect(find.text('30s'), findsOneWidget);
+      expect(seekDistance(30), findsOneWidget);
       expect(player.seeks, [
         const Duration(minutes: 10, seconds: 10),
         const Duration(minutes: 10, seconds: 20),
@@ -366,7 +376,7 @@ void main() {
       expect(player.seeks, [
         const Duration(minutes: 10, seconds: 10),
       ], reason: 'one press is one step, however long it is held');
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
 
       await settleFeedback(tester);
     });
@@ -414,7 +424,7 @@ void main() {
       await player.seek(const Duration(minutes: 30));
       await tester.pump();
       expect(
-        find.text('10s'),
+        seekDistance(10),
         findsNothing,
         reason: 'the readout promised a skip the jump just cancelled, so it must come down at once',
       );
@@ -429,7 +439,7 @@ void main() {
         const Duration(minutes: 30, seconds: 10),
         reason: 'the skip must be relative to the new position, not to the superseded 10:10 target',
       );
-      expect(find.text('10s'), findsOneWidget, reason: 'the abandoned burst total must not keep climbing');
+      expect(seekDistance(10), findsOneWidget, reason: 'the abandoned burst total must not keep climbing');
 
       await settleFeedback(tester);
     });
@@ -473,7 +483,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.mediaFastForward);
         await tester.pump();
       }
-      expect(find.text('20s'), findsOneWidget);
+      expect(seekDistance(20), findsOneWidget);
       expect(player.seeks.last, const Duration(minutes: 10, seconds: 20));
 
       await pumpControls(tester, itemId: 'next-episode');
@@ -488,7 +498,7 @@ void main() {
         const Duration(minutes: 10, seconds: 10),
         reason: 'the new item restarts from the live position, not from the outgoing 10:20 target',
       );
-      expect(find.text('10s'), findsOneWidget, reason: 'the badge must not keep counting the abandoned burst');
+      expect(seekDistance(10), findsOneWidget, reason: 'the badge must not keep counting the abandoned burst');
 
       await settleFeedback(tester);
     });
@@ -506,7 +516,7 @@ void main() {
       await tester.pump();
 
       expect(chrome.controlsVisible, isFalse);
-      expect(find.byType(DoubleTapFeedback), findsNothing, reason: 'a chapter jump is not an N-second skip');
+      expect(seekFeedback(), findsNothing, reason: 'a chapter jump is not an N-second skip');
       expect(find.byType(PlayerToastIndicator), findsOneWidget);
       expect(find.text('The Heist'), findsOneWidget);
 
@@ -528,7 +538,7 @@ void main() {
       await tester.pump();
 
       expect(find.byType(PlayerToastIndicator), findsNothing);
-      expect(find.byType(DoubleTapFeedback), findsNothing);
+      expect(seekFeedback(), findsNothing);
       expect(player.seeks, isEmpty);
       expect(chrome.controlsVisible, isFalse);
 
@@ -613,15 +623,15 @@ void main() {
 
       await pressRight();
       expect(liveOffsets, [10], reason: 'the request still reaches the accumulator');
-      expect(find.byType(DoubleTapFeedback), findsNothing, reason: 'nothing was applied at the edge');
+      expect(seekFeedback(), findsNothing, reason: 'nothing was applied at the edge');
 
       headroom = 4;
       await pressRight();
-      expect(find.text('4s'), findsOneWidget);
+      expect(seekDistance(4), findsOneWidget);
 
       await pressRight();
-      expect(find.text('4s'), findsOneWidget, reason: 'pinned at the edge, the total holds');
-      expect(find.text('14s'), findsNothing);
+      expect(seekDistance(4), findsOneWidget, reason: 'pinned at the edge, the total holds');
+      expect(seekDistance(14), findsNothing);
       expect(chrome.controlsVisible, isFalse);
 
       await settleFeedback(tester);
@@ -794,51 +804,27 @@ void main() {
       await settleFeedback(tester);
     });
 
-    testWidgets('the seek readout sits unbacked at the edge it seeks toward', (tester) async {
+    testWidgets('the cinema seek indicator is a compact bottom progress bar', (tester) async {
       await pumpControls(tester);
-
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      final feedback = find.byType(DoubleTapFeedback);
-      // Nothing is painted behind it. A backdrop large enough to read as a
-      // surface is exactly what covers the picture and subtitles.
-      expect(find.descendant(of: feedback, matching: find.byType(ClipPath)), findsNothing);
-      expect(find.descendant(of: feedback, matching: find.byType(ColoredBox)), findsNothing);
-      expect(find.descendant(of: feedback, matching: find.byType(DecoratedBox)), findsNothing);
-
-      // Amount and exactly one chevron, on one line, near the seek-side edge.
-      final chevron = find.descendant(of: feedback, matching: find.byType(AppIcon));
-      expect(chevron, findsOneWidget);
-      final label = tester.getRect(find.text('10s'));
-      final arrow = tester.getRect(chevron);
-      expect(arrow.left, greaterThan(label.left), reason: 'the chevron leads in the travel direction');
-      expect(
-        arrow.center.dy,
-        moreOrLessEquals(label.center.dy, epsilon: 2),
-        reason: 'chevron and amount share one line',
-      );
-
+      final feedback = find.byType(CinemaSeekFeedback);
+      expect(feedback, findsOneWidget);
+      final widget = tester.widget<CinemaSeekFeedback>(feedback);
+      expect(widget.position.value, const Duration(minutes: 10, seconds: 10));
+      final rect = tester.getRect(feedback);
       final surface = tester.getRect(find.byType(PlexVideoControls));
-      expect(arrow.right, lessThan(surface.right), reason: 'inside the overscan-safe inset');
-      expect(label.left, greaterThan(surface.center.dx), reason: 'anchored to the right half, not centred');
-      expect(label.center.dy, moreOrLessEquals(surface.center.dy, epsilon: 2));
-
+      expect(rect.bottom, closeTo(surface.bottom - 28, 1));
+      expect(rect.left, greaterThan(surface.left));
+      expect(rect.right, lessThan(surface.right));
+      expect(rect.height, lessThan(surface.height / 4));
+      final progress = tester.widget<FractionallySizedBox>(
+        find.descendant(of: feedback, matching: find.byType(FractionallySizedBox)),
+      );
+      expect(progress.widthFactor, closeTo(610 / widget.duration.inSeconds, 0.0001));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await settleFeedback(tester);
     });
-
-    /// Opacity of the drifting chevron. Sampling it is how "still animating"
-    /// becomes observable.
-    double chevronOpacity(WidgetTester tester) => tester
-        .widget<Opacity>(find.descendant(of: find.byType(DoubleTapFeedback), matching: find.byType(Opacity)))
-        .opacity;
-
-    double chevronDx(WidgetTester tester) => tester
-        .widget<Transform>(find.descendant(of: find.byType(DoubleTapFeedback), matching: find.byType(Transform)))
-        .transform
-        .getTranslation()
-        .x;
 
     testWidgets('each stacked press shows its new total', (tester) async {
       await pumpControls(tester);
@@ -846,63 +832,37 @@ void main() {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('10s'), findsOneWidget);
+      expect(seekDistance(10), findsOneWidget);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
 
       // The amount is the per-press feedback here; no extra kick is needed.
-      expect(find.text('20s'), findsOneWidget);
-      expect(find.text('10s'), findsNothing);
+      expect(seekDistance(20), findsOneWidget);
+      expect(seekDistance(10), findsNothing);
 
       await settleFeedback(tester);
     });
 
-    testWidgets('the chevron stays visible and travels one way through a held burst', (tester) async {
-      // It is a persistent cue, not a blinking one: it must never fade out
-      // entirely, and it must only ever displace toward the seek direction.
+    testWidgets('the progress bar tracks a held seek without resetting or raising chrome', (tester) async {
       await pumpControls(tester);
-
       await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-
-      var peak = 0.0;
-      var floor = 1.0;
-      var mostBackward = 0.0;
-      var peakDx = 0.0;
-      final samples = <double>[];
-      final positions = <double>{};
-      for (var i = 0; i < 20; i++) {
+      final feedback = find.byType(CinemaSeekFeedback);
+      var previous = tester.widget<CinemaSeekFeedback>(feedback).position.value;
+      for (var i = 0; i < 8; i++) {
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump(const Duration(milliseconds: 60));
-        final o = chevronOpacity(tester);
-        peak = math.max(peak, o);
-        floor = math.min(floor, o);
-        final dx = chevronDx(tester);
-        mostBackward = math.min(mostBackward, dx);
-        peakDx = math.max(peakDx, dx);
-        samples.add(dx);
-        positions.add(double.parse(dx.toStringAsFixed(2)));
+        expect(feedback, findsOneWidget);
+        final target = tester.widget<CinemaSeekFeedback>(feedback).position.value;
+        expect(target, greaterThan(previous));
+        expect(chrome.controlsVisible, isFalse);
+        previous = target;
       }
-
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-
-      expect(floor, greaterThan(0.6), reason: 'the chevron must never blink out mid-burst');
-      expect(peak, greaterThan(0.9), reason: 'and must reach full strength as it travels');
-      expect(mostBackward, greaterThanOrEqualTo(-0.01), reason: 'a forward seek never crosses behind its origin');
-      expect(positions.length, greaterThan(3), reason: 'it keeps moving rather than sitting still');
-      // The outward stroke dominates. Mean displacement over a cycle is exactly
-      // half the amplitude for a symmetric wobble, and higher when the chevron
-      // dwells at the far end and returns briefly.
-      final mean = samples.reduce((a, b) => a + b) / samples.length;
-      expect(
-        mean / peakDx,
-        greaterThan(0.55),
-        reason: 'travel should read as directional, not as an even back-and-forth',
-      );
-
+      expect(player.seeks, [previous]);
       await settleFeedback(tester);
     });
 
