@@ -182,3 +182,64 @@ class _DoubleTapFeedbackState extends State<DoubleTapFeedback> with SingleTicker
     );
   }
 }
+
+
+/// The TV cinema seek indicator is a thin, static progress bar. It follows
+/// the pending seek target rather than waiting for a slow decoder to catch up.
+class CinemaSeekFeedback extends StatelessWidget {
+  final ValueListenable<Duration> position;
+  final Duration duration;
+  final ValueListenable<int> seconds;
+
+  const CinemaSeekFeedback({super.key, required this.position, required this.duration, required this.seconds});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Duration>(
+    valueListenable: position,
+    builder: (context, target, _) {
+      final fraction = duration.inMilliseconds > 0
+          ? (target.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble()
+          : 0.0;
+      const timeStyle = TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600);
+      return Semantics(
+        value: '${formatDurationTimestamp(target)} / ${formatDurationTimestamp(duration)}',
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: const Color(0x55000000), borderRadius: BorderRadius.circular(8)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(formatDurationTimestamp(target), style: timeStyle),
+                    Text(formatDurationTimestamp(duration), style: timeStyle),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: SizedBox(
+                    height: 4,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        const ColoredBox(color: Color(0x66FFFFFF)),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: fraction,
+                          child: const ColoredBox(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
