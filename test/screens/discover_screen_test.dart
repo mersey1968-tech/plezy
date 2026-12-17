@@ -189,15 +189,17 @@ void main() {
       density: LibraryDensity.max,
       episodePosterMode: settings.read(SettingsService.episodePosterMode),
       fullCardLayout: settings.read(SettingsService.tvFullCardLayout),
-      tallPosterScale: TvBrowseRailLayout.compactTallPosterScale,
-      widePosterScale: TvBrowseRailLayout.compactEpisodeThumbnailScale,
+      gridSpacing: settings.read(SettingsService.gridSpacing),
+      tallPosterScale: TvBrowseRailLayout.homePosterScale,
+      widePosterScale: TvBrowseRailLayout.homePosterScale,
+      multiRowHome: true,
     );
     final minimumSpotlightBottom = railHeight + (8 * scale);
-    final baseSpotlightBottom = (720 * 0.48).clamp(160.0, 820.0).toDouble();
+    final baseSpotlightBottom = (720 * 0.43).clamp(160.0, 820.0).toDouble();
     final desiredSpotlightBottom = minimumSpotlightBottom > baseSpotlightBottom
         ? minimumSpotlightBottom
         : baseSpotlightBottom;
-    final maxSpotlightBottom = (720 - ((720 * 0.075).clamp(64.0 * scale, 120.0 * scale)) - (96 * scale))
+    final maxSpotlightBottom = (720 - ((720 * 0.055).clamp(48.0 * scale, 120.0 * scale)) - (96 * scale))
         .clamp(0.0, double.infinity)
         .toDouble();
     final expectedSpotlightBottom = desiredSpotlightBottom > maxSpotlightBottom
