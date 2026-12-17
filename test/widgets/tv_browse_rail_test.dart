@@ -675,7 +675,7 @@ void main() {
     expect(find.text('Character Name'), findsOneWidget);
   });
 
-  testWidgets('full card focus adds outside ring, local glow, and card image scale', (tester) async {
+  testWidgets('full card focus adds outside ring and local glow without scaling the image', (tester) async {
     await SettingsService.instanceOrNull!.write(SettingsService.tvFullCardLayout, true);
 
     TvDetectionService.debugSetAppleTVOverride(true);
@@ -748,7 +748,7 @@ void main() {
       find.descendant(of: find.byType(CompositedTransformFollower), matching: find.byType(CustomPaint)),
       findsOneWidget,
     );
-    expect(focusScale.scale, closeTo(1.03, 0.0001));
+    expect(focusScale.scale, 1.0, reason: 'TV focus must not animate the card image');
     expect(cardSize.width, closeTo(metrics.cardWidth, 0.001));
     expect(cardSize.height, closeTo(metrics.posterHeight, 0.001));
   });
