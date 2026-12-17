@@ -118,6 +118,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
   companion object {
     private const val TAG = "ExoPlayerCore"
+    internal const val DEFAULT_SUBTITLE_FONT_SIZE = 24f
 
     private const val WATCHDOG_CHECK_INTERVAL_MS = 1000L
     private const val WATCHDOG_TIMEOUT_MS = 8000L
@@ -222,7 +223,7 @@ class ExoPlayerCore(private val activity: Activity) :
    */
   @Volatile private var assVideoLatencyFrames = 0
   private var subtitlePositionPercent: Int = 100
-  private var subtitleFontSize: Float = 55f
+  private var subtitleFontSize: Float = DEFAULT_SUBTITLE_FONT_SIZE
   private var subtitleAnchorToScreen: Boolean = false
   private var lastSubtitleCues: List<Cue> = emptyList()
 

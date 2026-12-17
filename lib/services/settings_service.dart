@@ -676,7 +676,7 @@ class SettingsService extends BaseSharedPreferencesService {
   static const subtitleSearchLanguage = NullableStringPref('subtitle_search_language');
   static const volume = DoublePref('volume', defaultValue: 100.0);
   static const rotationLocked = BoolPref('rotation_locked', defaultValue: true);
-  static const subtitleFontSize = IntPref('subtitle_font_size', defaultValue: 38);
+  static const subtitleFontSize = IntPref('subtitle_font_size', defaultValue: 24);
   static const subtitleTextColor = StringPref('subtitle_text_color', defaultValue: '#FFFFFF');
   static const subtitleBorderSize = IntPref('subtitle_border_size', defaultValue: 3);
   static const subtitleBorderColor = StringPref('subtitle_border_color', defaultValue: '#000000');
@@ -752,7 +752,10 @@ class SettingsService extends BaseSharedPreferencesService {
   static const autoHidePerformanceOverlay = BoolPref('auto_hide_performance_overlay', defaultValue: true);
   static const enableDiscordRPC = BoolPref('enable_discord_rpc');
   static const enableTraktWatchedSync = BoolPref('enable_trakt_watched_sync', defaultValue: true);
-  static const matchContentFrameRate = BoolPref('match_content_frame_rate');
+  static const matchContentFrameRate = BoolPref(
+    'match_content_frame_rate',
+    defaultValueProvider: PlatformDetector.isTVDevice,
+  );
   static const matchContentResolution = BoolPref('match_content_resolution');
   static const shiningProfile = IntPref('reflite_shining_profile', defaultValue: 4);
   static const shiningHdrOutput = BoolPref('reflite_shining_hdr', defaultValue: true);

@@ -374,6 +374,25 @@ void main() {
     });
   });
 
+  group('B54 playback defaults', () {
+    test('frame-rate matching defaults on for a TV and preserves saved choice', () async {
+      final settings = await SettingsService.getInstance();
+      TvDetectionService.debugSetAppleTVOverride(false);
+      expect(settings.read(SettingsService.matchContentFrameRate), isFalse);
+      TvDetectionService.debugSetAppleTVOverride(true);
+      expect(settings.read(SettingsService.matchContentFrameRate), isTrue);
+      await settings.write(SettingsService.matchContentFrameRate, false);
+      expect(settings.read(SettingsService.matchContentFrameRate), isFalse);
+    });
+
+    test('subtitle size defaults to 24 and preserves saved choice', () async {
+      final settings = await SettingsService.getInstance();
+      expect(settings.read(SettingsService.subtitleFontSize), 24);
+      await settings.write(SettingsService.subtitleFontSize, 32);
+      expect(settings.read(SettingsService.subtitleFontSize), 32);
+    });
+  });
+
   group('SettingsService platform gates', () {
     test('audio passthrough defaults off on a non-TV host and honors explicit writes', () async {
       final settings = await SettingsService.getInstance();

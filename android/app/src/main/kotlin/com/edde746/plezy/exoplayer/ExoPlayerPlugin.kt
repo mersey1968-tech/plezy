@@ -1096,7 +1096,7 @@ class ExoPlayerPlugin :
   }
 
   private fun handleSetSubtitleStyle(call: MethodCall, result: MethodChannel.Result) {
-    val fontSize = call.argument<Number>("fontSize")?.toFloat() ?: 55f
+    val fontSize = call.argument<Number>("fontSize")?.toFloat() ?: ExoPlayerCore.DEFAULT_SUBTITLE_FONT_SIZE
     val textColor = call.argument<String>("textColor") ?: "#FFFFFF"
     val borderSize = call.argument<Number>("borderSize")?.toFloat() ?: 3f
     val borderColor = call.argument<String>("borderColor") ?: "#000000"
