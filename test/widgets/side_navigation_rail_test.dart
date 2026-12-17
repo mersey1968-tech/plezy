@@ -453,12 +453,12 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Explore item follows the showExploreTab appearance setting', (tester) async {
+  testWidgets('Explore stays removed even with a configured catalog', (tester) async {
     final catalogSources = _FakeCatalogSourcesProvider();
     addTearDown(catalogSources.dispose);
 
     await _pumpBasicRail(tester, alwaysExpanded: true, catalogSources: catalogSources);
-    expect(find.widgetWithText(NavigationRailItem, 'Explore'), findsOneWidget);
+    expect(find.widgetWithText(NavigationRailItem, 'Explore'), findsNothing);
 
     await SettingsService.instance.write(SettingsService.showExploreTab, false);
     await tester.pumpAndSettle();
@@ -466,7 +466,7 @@ void main() {
 
     await SettingsService.instance.write(SettingsService.showExploreTab, true);
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(NavigationRailItem, 'Explore'), findsOneWidget);
+    expect(find.widgetWithText(NavigationRailItem, 'Explore'), findsNothing);
   });
 
   testWidgets('collapsing the Libraries section survives a fresh rail', (tester) async {
@@ -677,6 +677,7 @@ void main() {
     expect(tester.getSize(rail).width, SideNavigationRailState.expandedWidth);
 
     await gesture.moveTo(tester.getBottomRight(rail) + const Offset(100, -10));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
 
     expect(tester.getSize(rail).width, SideNavigationRailState.collapsedWidth);
@@ -707,6 +708,7 @@ void main() {
     expect(scrimReports.last, isTrue);
 
     await gesture.moveTo(tester.getBottomRight(rail) + const Offset(100, -10));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
     expect(scrimReports.last, isFalse);
   });
@@ -737,6 +739,7 @@ void main() {
     expect(_railSurfaceOpacity(tester).opacity, 1.0);
 
     await gesture.moveTo(tester.getBottomRight(rail) + const Offset(100, -10));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
 
     expect(tester.getSize(rail).width, SideNavigationRailState.tvCollapsedWidth);
@@ -824,7 +827,8 @@ void main() {
     sideNavKey.currentState!.focusActiveItem();
     await tester.pumpAndSettle();
 
-    // Home -> Libraries -> Search -> Settings. Downloads is hidden on Apple TV.
+    // Home -> Movies -> TV -> Search -> Settings. Downloads is hidden on Apple TV.
+    await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
     await _press(tester, LogicalKeyboardKey.arrowDown);
