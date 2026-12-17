@@ -17,6 +17,7 @@ import 'package:plezy/widgets/video_controls/desktop_video_controls.dart';
 import 'package:plezy/widgets/video_controls/mobile_video_controls.dart';
 import 'package:plezy/widgets/video_controls/player_chrome_controller.dart';
 import 'package:plezy/widgets/video_controls/video_controls.dart';
+import 'package:plezy/widgets/video_controls/widgets/double_tap_feedback.dart';
 import 'package:plezy/widgets/video_controls/widgets/player_toast_indicator.dart';
 
 import '../test_helpers/media_items.dart';
@@ -187,7 +188,9 @@ void main() {
         isEmpty,
         reason: 'the hidden-chrome layer must own the remote, not the screen self-heal',
       );
-      expect(find.text('10s'), findsOneWidget, reason: 'the seek badge answers, not the chrome');
+      final feedback = find.byType(CinemaSeekFeedback);
+      expect(feedback, findsOneWidget, reason: 'the seek bar answers, not the chrome');
+      expect(tester.widget<CinemaSeekFeedback>(feedback).position.value, const Duration(seconds: 10));
       expectNoChrome('a directional seek must leave the picture alone');
 
       await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
