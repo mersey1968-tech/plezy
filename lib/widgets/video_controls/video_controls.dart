@@ -52,7 +52,6 @@ import '../../services/settings_service.dart';
 import '../../services/shortcut_action.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/codec_utils.dart';
-import '../../utils/formatters.dart';
 import '../../utils/orientation_helper.dart';
 import '../../utils/platform_detector.dart';
 import '../../utils/player_utils.dart';
@@ -1257,9 +1256,10 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                   // Custom controls overlay
                   // Positioned AFTER double-tap zones so controls receive taps first
                   Positioned.fill(
-                    child: !_controlsMounted
-                        ? const SizedBox.shrink()
-                        : IgnorePointer(
+                    // Keep the focus scope attached even while the expensive
+                    // controls subtree is retired; queued TV focus changes
+                    // must never target a detached scope.
+                    child: IgnorePointer(
                             ignoring: !_showControls,
                             child: FocusScope(
                               node: _chromeScopeNode,
@@ -1271,7 +1271,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                               // write `false` back and keep the controls
                               // unfocusable after the chrome returns.
                               descendantsAreFocusable: true,
-                              child: AnimatedOpacity(
+                              child: !_controlsMounted ? const SizedBox.shrink() : AnimatedOpacity(
                                 opacity: _controlsOpaque ? 1.0 : 0.0,
                                 duration: const Duration(milliseconds: 200),
                                 onEnd: () {
@@ -1385,68 +1385,24 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
                             ),
                           ),
                   ),
-                  // Transient skip badge: mobile double-tap and keyboard/remote
-                  // seeking both use it so neither has to raise the full chrome.
-                  if (_showDoubleTapFeedback && !widget.isLive && _doubleTapFeedbackOpacity > 0)
+                  // Keep cinema seeking compact on TV without changing touch
+                  // and desktop feedback or the live relative-seek indicator.
+                  if (isCinemaTv && _showDoubleTapFeedback && !widget.isLive && _doubleTapFeedbackOpacity > 0)
                     Positioned(
                       left: 48,
                       right: 48,
                       bottom: 28,
                       child: IgnorePointer(
                         child: RepaintBoundary(
-                          child: ValueListenableBuilder<Duration>(
-                            valueListenable: _seekPreviewPosition,
-                            builder: (context, position, _) {
-                              final duration = widget.player.state.duration;
-                              final fraction = duration.inMilliseconds > 0
-                                  ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0).toDouble()
-                                  : 0.0;
-                              const timeStyle = TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600);
-                              return DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: const Color(0x55000000),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(formatDurationTimestamp(position), style: timeStyle),
-                                          Text(formatDurationTimestamp(duration), style: timeStyle),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 8),
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(3),
-                                        child: SizedBox(
-                                          height: 4,
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              const ColoredBox(color: Color(0x66FFFFFF)),
-                                              FractionallySizedBox(
-                                                alignment: Alignment.centerLeft,
-                                                widthFactor: fraction,
-                                                child: const ColoredBox(color: Colors.white),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
+                          child: CinemaSeekFeedback(
+                            position: _seekPreviewPosition,
+                            duration: widget.player.state.duration,
+                            seconds: _accumulatedSkipSeconds,
                           ),
                         ),
                       ),
                     ),
-                  if (_showDoubleTapFeedback && widget.isLive)
+                  if (_showDoubleTapFeedback && (!isCinemaTv || widget.isLive))
                     Positioned.fill(
                       child: IgnorePointer(
                         child: AnimatedOpacity(
