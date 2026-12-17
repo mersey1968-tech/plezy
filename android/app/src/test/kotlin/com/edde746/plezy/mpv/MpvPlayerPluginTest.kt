@@ -493,7 +493,7 @@ class MpvPlayerPluginTest {
   }
 
   @Test
-  fun delayedFocusGainAfterExplicitResumeDoesNotWriteAgain() {
+  fun delayedFocusGainAfterPermanentLossAndExplicitResumeDoesNotWriteAgain() {
     val writes = ConcurrentLinkedQueue<Pair<String, String>>()
     val explicitResumeStarted = CountDownLatch(1)
     val releaseExplicitResume = CountDownLatch(1)
@@ -517,6 +517,51 @@ class MpvPlayerPluginTest {
     setBoolean(core, "cachedPaused", false)
 
     dispatchAudioFocusChange(focusManager, AudioManager.AUDIOFOCUS_LOSS)
+    awaitCondition { writes.contains("pause" to "yes") }
+    setNextAudioFocusRequestResponse(focusManager, AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    var outcome: Result<Unit>? = null
+    core.setProperty("pause", "no") { outcome = it }
+    assertTrue(explicitResumeStarted.await(1, TimeUnit.SECONDS))
+    assertEquals(false, getBoolean(core, "pausedForAudioFocusLoss"))
+
+    dispatchAudioFocusChange(focusManager, AudioManager.AUDIOFOCUS_GAIN)
+    // Permanent focus loss must not schedule an automatic resume.
+    assertEquals(0, focusResumeCallbacks.get())
+    releaseExplicitResume.countDown()
+    awaitCondition { outcome != null }
+
+    shadowOf(Looper.getMainLooper()).idle()
+    assertFalse(duplicateResume.await(100, TimeUnit.MILLISECONDS))
+    assertTrue(outcome?.isSuccess == true)
+    assertEquals(1, resumeWrites.get())
+    assertEquals(listOf("pause" to "yes", "pause" to "no"), writes.toList())
+  }
+
+  @Test
+  fun delayedTransientFocusGainAfterExplicitResumeDoesNotWriteAgain() {
+    val writes = ConcurrentLinkedQueue<Pair<String, String>>()
+    val explicitResumeStarted = CountDownLatch(1)
+    val releaseExplicitResume = CountDownLatch(1)
+    val duplicateResume = CountDownLatch(1)
+    val resumeWrites = AtomicInteger()
+    val focusResumeCallbacks = AtomicInteger()
+    val core = testCore { name, value ->
+      writes += name to value
+      if (name == "pause" && value == "no") {
+        if (resumeWrites.incrementAndGet() == 1) {
+          explicitResumeStarted.countDown()
+          releaseExplicitResume.await(1, TimeUnit.SECONDS)
+        } else {
+          duplicateResume.countDown()
+        }
+      }
+    }
+    val focusManager = testAudioFocusManager(core, focusResumeCallbacks)
+    setCoreField(core, "audioFocusManager", focusManager)
+    setBoolean(core, "desiredPaused", false)
+    setBoolean(core, "cachedPaused", false)
+
+    dispatchAudioFocusChange(focusManager, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
     awaitCondition { writes.contains("pause" to "yes") }
     setNextAudioFocusRequestResponse(focusManager, AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
     var outcome: Result<Unit>? = null
