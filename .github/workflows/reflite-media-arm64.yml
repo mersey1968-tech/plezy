@@ -1,7 +1,7 @@
 name: B54 Clean ARM64 build
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup, reflite-b54-uhd-cold-start, reflite-b54-full-audit, reflite-b54-audited-defaults, reflite-b54-shining-uhd, reflite-b54-shining-uhd-verified, reflite-b54-integrated-repair]
+    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only, reflite-b54-verified-candidate, reflite-b54-play-version-first, reflite-b54-uhd-output-guard, reflite-b54-carrier-verified, reflite-b54-stable-startup, reflite-b54-uhd-cold-start, reflite-b54-full-audit, reflite-b54-audited-defaults, reflite-b54-shining-uhd, reflite-b54-shining-uhd-verified, reflite-b54-integrated-repair, reflite-b54-native-only]
   workflow_dispatch:
 permissions:
   contents: read
@@ -119,7 +119,7 @@ jobs:
           test "${{ steps.flutter_tests.outcome }}" = success
       - name: Build ARM64 release-mode test APK
         run: |
-          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2256 --build-name=2.26.0
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=2257 --build-name=2.26.1
       # Staging APK uses the runner key only. Re-sign locally with the private
       # permanent certificate before installation or distribution.
       - name: Verify staging APK
@@ -137,7 +137,7 @@ jobs:
           "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Clean.apk
           "$TOOLS/apksigner" verify --verbose dist/B54-Clean.apk
           "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Clean.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.cinema' versionCode='4256' versionName='2.26.0'" /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.cinema' versionCode='4257' versionName='2.26.1'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
           unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
