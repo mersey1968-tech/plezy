@@ -325,9 +325,9 @@ void main() {
       expect(find.byType(OptimizedMediaImage), findsOneWidget);
       // Hide-spoilers is off, so the still is not blurred.
       expect(find.byType(ImageFiltered), findsNothing);
-      // The text card content is unchanged on top of the backdrop.
+      // The compact indexed card shows the episode number, not a second title.
       expect(find.text('S01E02'), findsOneWidget);
-      expect(find.text('Episode 2'), findsOneWidget);
+      expect(find.text('Episode 2'), findsNothing);
       expect(find.text('Cancel'), findsOneWidget);
     });
 
@@ -338,7 +338,7 @@ void main() {
 
       expect(find.byType(OptimizedMediaImage), findsNothing);
       expect(find.text('S01E02'), findsOneWidget);
-      expect(find.text('Episode 2'), findsOneWidget);
+      expect(find.text('Episode 2'), findsNothing);
     });
 
     testWidgets('keeps the text-only card when nothing could serve the thumb', (tester) async {
@@ -348,7 +348,22 @@ void main() {
 
       expect(find.byType(OptimizedMediaImage), findsNothing);
       expect(find.text('S01E02'), findsOneWidget);
-      expect(find.text('Episode 2'), findsOneWidget);
+      expect(find.text('Episode 2'), findsNothing);
+    });
+
+    testWidgets('shows the episode title when episode numbering is unavailable', (tester) async {
+      final episode = testMediaItem(
+        id: 'episode-no-index',
+        backend: MediaBackend.plex,
+        kind: MediaKind.episode,
+        title: 'Episode without number',
+      );
+
+      await tester.pumpWidget(pumpablePrompt(episode));
+
+      // Preserve the compact indexed header while covering its title fallback.
+      expect(find.text('Episode without number'), findsOneWidget);
+      expect(find.text('S01E02'), findsNothing);
     });
 
     testWidgets('blurs the unwatched still when hide-spoilers is on', (tester) async {
