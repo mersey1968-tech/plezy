@@ -1,0 +1,143 @@
+name: B54 isolated deep policy audit
+on:
+  push:
+    branches: [reflite-b54-deep-audit-122]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-policy-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Compile and stress exact B54 policy code
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v kotlinc
+          kotlinc -version
+          native=android/app/src/main/kotlin/com/edde746/plezy/exoplayer
+          shared=android/app/src/main/kotlin/com/edde746/plezy/shared
+          tmp=$(mktemp -d)
+          cat > "$tmp/Media3.kt" <<'KOTLIN'
+          package androidx.media3.common
+          object PlaybackException {
+            const val ERROR_CODE_DECODER_INIT_FAILED = 4001
+            const val ERROR_CODE_DECODING_FAILED = 4003
+          }
+          object C { const val TIME_UNSET = -9223372036854775807L }
+          object MimeTypes { const val AUDIO_TRUEHD = "audio/true-hd" }
+          KOTLIN
+          # Copy only the pure, platform-independent audio functions verbatim.
+          python3 - "$native/AudioOutputPolicy.kt" "$tmp/PureAudio.kt" <<'PY'
+          import sys
+          from pathlib import Path
+          src = Path(sys.argv[1]).read_text()
+          body = src[src.index("internal fun isPassthroughAudioMimeType("):src.index("/**\n * The DTS-family")]
+          Path(sys.argv[2]).write_text("package com.edde746.plezy.exoplayer\nimport androidx.media3.common.MimeTypes\n" + body)
+          PY
+          cat > "$tmp/DeepAudit.kt" <<'KOTLIN'
+          package com.edde746.plezy.exoplayer
+          import com.edde746.plezy.shared.DisplayModeSelector as D
+          import com.edde746.plezy.exoplayer.VideoDecoderRecoveryPolicy as V
+          import com.edde746.plezy.exoplayer.BufferingStallPolicy as B
+          import com.edde746.plezy.exoplayer.LoadControlPolicy as L
+          import com.edde746.plezy.exoplayer.EndOfStreamPolicy as E
+          import kotlin.random.Random
+          import kotlin.math.abs
+          var checks = 0
+          fun test(value: Boolean, description: String) {
+            checks++
+            check(value) { "FAILED: $description (check $checks)" }
+          }
+          fun main() {
+            val bool = listOf(false, true)
+            for (uhd in bool) for (shown in bool) for (used in bool)
+              for (play in bool) for (visible in bool) for (live in bool) {
+                val actual = V.canRetryColdUhdStartup(uhd, shown, used, play, visible, live)
+                val reasons = listOf(!uhd,shown,used,!play,!visible,live)
+                test(actual == reasons.none { it }, "Cold retry eligibility matrix")
+              }
+            for (uhd in bool) for (valid in bool) for (ms in listOf(0L, 1L, 4999L, 5000L, 5001L, 60000L)) {
+              test(V.waitForNativeUhdSurface(uhd, valid, ms) == (!valid && uhd && ms in 0L..4999L), "Surface wait deadline")
+            }
+            val random = Random(122)
+            repeat(1000) {
+              val m = V.ColdStartupStallMonitor()
+              val base = random.nextLong(0L, 20_000_000L)
+              val p = random.nextLong(0L, 10_000_000L)
+              test(!m.update(base,p,true,true), "First ready sample does not retry")
+              test(!m.update(base+5999,p,true,true), "No premature cold retry")
+              test(m.update(base+6000,p,true,true), "Continuous six-second stall is detected")
+              val off = random.nextBoolean()
+              test(!m.update(base+6001,p,off,!off), "Pause, visibility loss or source starvation resets")
+              test(!m.update(base+12000,p,true,true), "New ready window starts from zero")
+              test(!m.update(base+17999,p+249,true,true), "Sub-threshold jitter does not trigger early")
+              test(m.update(base+18000,p+249,true,true), "Jitter does not mask genuine cold stall")
+              test(!m.update(base+18001,p+250,true,true), "Real clock progress resets baseline")
+              test(!m.update(base+24000,p+250,true,true), "Restarted window respects timeout")
+              test(m.update(base+24001,p+250,true,true), "Restarted window expires")
+              m.reset()
+              test(!m.update(base+100000,p,true,true), "New episode discards stale timer")
+            }
+            for (show in bool) for (consecutive in 0..4) for (total in 0..5)
+              test(V.canRetryRuntimeFailure(show,consecutive,total) == (show && consecutive==0 && total in 0..2), "Warm decoder retry bounded")
+            println("Cold-start/retry checks: $checks")
+            val initial = checks
+            for (heap in listOf(-1,0,64,128,256,512,1024,2048,4096,8192,Int.MAX_VALUE))
+              for (available in listOf(-1,0,64,128,256,512,1024,2048,4096,8192,Int.MAX_VALUE)) {
+                val bytes = L.autoTargetBufferBytes(heap,available)
+                test(bytes in L.MIN_TARGET_BYTES..L.MEDIA3_DEFAULT_TARGET_BYTES,"Read-ahead bound")
+                for (tier in L.BufferTier.entries) {
+                  val d=L.bufferDurations(tier,available)
+                  test(d.minBufferMs>=L.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS && d.maxBufferMs>=d.minBufferMs,"Legal buffer durations")
+                }
+              }
+            for (speed in listOf(0.5f,1f,1.25f,2f)) {
+              val need=(B.MIN_BUFFER_AHEAD_MS*speed).toLong()
+              test(B.evaluate(12000,0,0,need-1,speed)==B.Verdict.STARVED,"Insufficient buffer at playback rate")
+              test(B.evaluate(11999,0,0,need,speed)==B.Verdict.WAITING,"No false early buffer recovery")
+              test(B.evaluate(12000,0,0,need,speed)==B.Verdict.STALLED,"Full buffer frozen clock")
+              test(B.evaluate(12000,0,250,need+250,speed)==B.Verdict.HEALTHY,"Clock advances")
+            }
+            println("Buffer-policy checks: "+(checks-initial))
+            val audioStart=checks
+            val encoded=listOf("audio/ac3","audio/eac3","audio/eac3-joc","audio/ac4","audio/vnd.dts","audio/vnd.dts.hd","audio/vnd.dts.uhd","audio/true-hd")
+            val other=listOf("audio/aac","audio/flac","audio/raw","video/hevc","",null)
+            for (m in listOf("NVIDIA","nvidia","Sony","Amlogic")) for (model in listOf("SHIELD Android TV","shield TV","BRAVIA","Homatics"))
+              for (mime in encoded+other) for (pass in bool) for (norm in bool) for (down in bool) {
+                val shield=m.equals("NVIDIA",true)||model.contains("SHIELD",true)
+                test(requiresShieldBitstream(m,model,mime,pass,norm,down)==(shield&&mime in encoded&&pass&&!norm&&!down),"Strict bitstream combination")
+              }
+            println("Audio-policy checks: "+(checks-audioStart))
+            val modeStart=checks
+            val rates=listOf(23.976f,24f,25f,29.97f,30f,50f,59.94f,60f,100f,119.88f,120f)
+            val modes=listOf(1920 to 1080,3840 to 2160).flatMapIndexed { i,(w,h) -> rates.mapIndexed { j,r-> D.ModeInfo(i*100+j+1,w,h,r) } }
+            for (current in modes) for (r in listOf(23.976f,24f,25f,29.97f,30f,50f,59.94f,60f)) for (match in bool) {
+              val s=D.findBestMode(r,current,modes.shuffled(random),3840,1600,match)
+              test(s!=null&&s.mode.width==3840&&s.mode.height==2160,"Cropped native UHD never falls to FHD")
+              test(D.matchRefreshRate(s!!.mode.refreshRate,r)!=null,"Native UHD uses an integer cadence")
+            }
+            for (current in modes) {
+              val selection=D.findBestMode(25f,current,modes.shuffled(random),1280,720,true,true)
+              test(selection!=null&&selection.mode.width==3840&&abs(selection.mode.refreshRate-50f)<0.005f,"Still Game Shining 720p uses UHD at 50 Hz")
+              val target=D.ModeInfo(999,3840,2160,23.976f)
+              test(!D.isEquivalentConfirmation(23.976f,target,D.ModeInfo(1000,3840,2160,24f)),"Reject integer rate as exact fractional confirmation")
+            }
+            println("Display-mode checks: "+(checks-modeStart))
+            val eofStart=checks
+            for (output in bool) for (video in bool) for (live in bool)
+              for (duration in listOf(1000L,100000L)) for (position in listOf(duration-1,duration,duration+1))
+                for (stall in listOf(4999L,5000L,5001L)) {
+                  test(E.isFinishedFile(output,video,live,duration,position,stall)==(output&&!live&&position>=duration&&(!video||stall>=5000L)),"End-of-stream respects actual content")
+                }
+            println("End-of-stream checks: "+(checks-eofStart))
+            println("PASS: $checks isolated exact-policy assertions")
+          }
+          KOTLIN
+          kotlinc "$tmp/Media3.kt" "$tmp/PureAudio.kt" "$tmp/DeepAudit.kt" \
+            "$native/VideoDecoderRecoveryPolicy.kt" "$native/BufferingStallPolicy.kt" \
+            "$native/LoadControlPolicy.kt" "$native/EndOfStreamPolicy.kt" \
+            "$shared/DisplayModeSelector.kt" -include-runtime -d "$tmp/audit.jar"
+          java -jar "$tmp/audit.jar"
