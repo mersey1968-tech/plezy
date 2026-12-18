@@ -1,7 +1,7 @@
 name: B54 isolated deep policy audit
 on:
   push:
-    branches: [reflite-b54-deep-audit-122]
+    branches: [reflite-b54-deep-audit-122, reflite-b54-native-only]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +11,23 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify no automatic MPV entry remains
+        if: github.ref_name == 'reflite-b54-native-only'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/kotlin/com/edde746/plezy/exoplayer/ExoPlayerPlugin.kt").read_text()
+          assert "usingMpvFallback = true" not in p
+          assert "MpvPlayerCore(it," not in p
+          assert 'error("Automatic MPV fallback is disabled")' in p
+          assert '"MPV_FALLBACK_DISABLED"' in p
+          callback = p[p.index("  override fun onFormatUnsupported("):]
+          assert "return false" in callback
+          assert "createMpvCore(" not in callback
+          assert "playerCore?.dispose()" not in callback
+          print("PASS: native-only automatic handoff source guard")
+          PY
       - name: Compile and stress exact B54 policy code
         shell: bash
         run: |

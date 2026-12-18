@@ -96,7 +96,7 @@ interface ExoPlayerDelegate : com.edde746.plezy.shared.PlayerDelegate {
 
   /**
    * Called when ExoPlayer encounters a format it cannot play.
-   * The plugin should handle fallback to MPV.
+   * Legacy backend handoff notification. Integrated Shining declines the handoff.
    * @return true if fallback was handled, false to emit error event to Flutter
    */
   fun onFormatUnsupported(
@@ -1744,7 +1744,7 @@ class ExoPlayerCore(private val activity: Activity) :
         error.errorCode, failedVideoFormat?.sampleMimeType?.startsWith("video/") == true
       ) && tryNativeUhdStartupRetry("decoder error ${error.errorCode}")) return
 
-    // If native DV7 failed, retry with conversion before falling to MPV
+    // If native DV7 failed, retry with conversion before reporting a terminal error
     if (error.errorCode in 4001..4005 && retryWithDvConversion("decoder error ${error.errorCode}")) return
 
     // A server-side HTTP status is not a codec problem: MPV would replay the
@@ -1784,7 +1784,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
     val uri = currentMediaUri
     if (uri != null) {
-      Log.w(TAG, "ExoPlayer error (code ${error.errorCode}) - attempting fallback to MPV")
+      Log.w(TAG, "ExoPlayer error (code ${error.errorCode}) - native recovery exhausted")
       requestFormatFallback(
         mediaGeneration = mediaGeneration,
         uri = uri,
@@ -3662,7 +3662,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
         // Secondary safety net: video track exists but was deselected (unsupported codec)
         if (hasAnyVideoGroup && !hasVideoTrack) {
-          emitLog("warn", "watchdog", "Video track deselected — triggering fallback")
+          emitLog("warn", "watchdog", "Video track deselected — checking native recovery")
           stopFrameWatchdog()
           if (retryWithDvConversion("watchdog: video track deselected")) return
           val uri = currentMediaUri ?: return
@@ -3677,12 +3677,12 @@ class ExoPlayerCore(private val activity: Activity) :
         }
 
         if (elapsed >= WATCHDOG_TIMEOUT_MS && player.isPlaying && hasVideoTrack) {
-          emitLog("warn", "watchdog", "0 frames rendered after ${elapsed}ms — triggering fallback")
+          emitLog("warn", "watchdog", "0 frames rendered after ${elapsed}ms — checking native recovery")
           stopFrameWatchdog()
           if (tryNativeUhdStartupRetry("watchdog: black screen after ${elapsed}ms")) return
           if (retryWithDvConversion("watchdog: black screen after ${elapsed}ms")) return
           if (retryVideoDecoderInPlace("black screen after ${elapsed}ms")) return
-          // Trigger fallback via the same delegate path as player errors
+          // Report exhaustion through the same delegate path as player errors
           val uri = currentMediaUri ?: return
           requestFormatFallback(
             mediaGeneration = mediaGeneration,
@@ -3925,8 +3925,7 @@ class ExoPlayerCore(private val activity: Activity) :
       return
     }
 
-    // In-place recovery is spent. Hand over to the MPV backend, which has its own audio path,
-    // rather than leaving the user on a spinner.
+    // In-place recovery is spent. Report a terminal error rather than leaving the user on a spinner.
     val uri = currentMediaUri ?: return
     requestFormatFallback(
       mediaGeneration = mediaGeneration,
@@ -5045,19 +5044,6 @@ class ExoPlayerCore(private val activity: Activity) :
     if (tunnelingDisabledForAudioCodec) return "Off (no HW audio decoder)"
     if (tunnelingDisabledForAssSubtitles) return "Off (ASS subtitles active)"
     return "Off"
-  }
-
-  fun triggerFallback() {
-    val uri = currentMediaUri ?: return
-    val player = exoPlayer
-    val pos = player?.currentPosition ?: 0L
-    requestFormatFallback(
-      mediaGeneration = currentMediaGeneration,
-      uri = uri,
-      positionMs = pos,
-      playWhenReady = player?.playWhenReady ?: true,
-      errorMessage = "debug: manual fallback trigger"
-    )
   }
 
   // Cleanup

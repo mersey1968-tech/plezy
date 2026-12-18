@@ -123,7 +123,7 @@ class ExoPlayerPlugin :
   private var mpvSignalGate: MpvSignalGate? = null
   private var mpvCoreNeedsReplacement = false
   internal var createMpvCore: (Activity) -> MpvPlayerCore =
-    { MpvPlayerCore(it, hardwareDecoding = fallbackHardwareDecoding()) }
+    { error("Automatic MPV fallback is disabled") }
   internal var initializeMpvCore: (MpvPlayerCore, (Boolean) -> Unit) -> Unit = { core, onInitialized ->
     core.initialize(onInitialized)
   }
@@ -298,10 +298,9 @@ class ExoPlayerPlugin :
         playerCore?.debugLoggingEnabled = debugLoggingEnabled
         result.success(null)
       }
-      "triggerFallback" -> {
-        playerCore?.triggerFallback()
-        result.success(null)
-      }
+      "triggerFallback" -> result.error(
+        "MPV_FALLBACK_DISABLED", "Automatic MPV fallback is disabled", null
+      )
       else -> result.notImplemented()
     }
   }
@@ -1356,16 +1355,6 @@ class ExoPlayerPlugin :
   }
 
   /**
-   * Decode intent for a fallback mpv core, read from the `hwdec` value Dart
-   * already wrote for this session. It picks the core's initial vo chain
-   * ([MpvPlayerCore.initialVideoOutput]), so a software-decoding session must
-   * not inherit the hardware default: only gpu-next applies Dolby Vision RPU
-   * reshaping, and a session that asked for software decode is usually the
-   * one that needs it.
-   */
-  private fun fallbackHardwareDecoding(): Boolean = pendingMpvProperties["hwdec"]?.let { it != "no" } ?: true
-
-  /**
    * Configure a freshly initialized MPV fallback core: replay the properties
    * and observers Dart registered against the ExoPlayer session, then resume
    * the media at the handoff position. Runs in MpvPlayerCore.initialize's
@@ -1454,6 +1443,8 @@ class ExoPlayerPlugin :
     emitFallbackErrorOnce(activeGeneration, "Compatible player failed to initialize")
   }
 
+  // Integrated Shining playback must remain on the native engine. A failed
+  // native recovery is a terminal playback error, not a backend handover.
   override fun onFormatUnsupported(
     mediaGeneration: Int,
     uri: String,
@@ -1462,119 +1453,9 @@ class ExoPlayerPlugin :
     playWhenReady: Boolean,
     errorMessage: String
   ): Boolean {
-    if (mediaGeneration != this.mediaGeneration) {
-      Log.d(TAG, "Ignoring stale fallback request for media generation $mediaGeneration")
-      return true
-    }
-    if (usingMpvFallback || fallbackInProgress) {
-      Log.w(TAG, "Fallback already active/in-progress, coalescing duplicate request")
-      return true
-    }
-
-    val currentActivity = activity ?: return false
-    val fallbackRequest = MediaOpenRequest(
-      mediaGeneration = mediaGeneration,
-      uri = uri,
-      headers = headers,
-      startPositionMs = positionMs,
-      hasStartPosition = positionMs > 0L,
-      autoPlay = playWhenReady,
-      isLive = false,
-      externalSubtitles = currentExternalSubtitles?.map { it.toMap() },
-      // The mpv fallback core paces frames itself; the rate only gates ExoPlayer tunneling.
-      contentFrameRate = -1f,
-      result = null
-    )
-    fallbackInProgress = true
-    fallbackMediaGeneration = mediaGeneration
-
-    Log.i(TAG, "ExoPlayer error, switching to MPV fallback at ${positionMs}ms: $errorMessage")
-    if (debugLoggingEnabled) {
-      onEvent(
-        "log-message",
-        mapOf(
-          "prefix" to "fallback",
-          "level" to "warn",
-          "text" to "Switching to MPV at ${positionMs}ms: $errorMessage"
-        )
-      )
-    }
-
-    onPropertyChange("paused-for-cache", true)
-    onPropertyChange("pause", true)
-
-    currentActivity.runOnUiThread {
-      try {
-        playerCore?.dispose()
-        playerCore = null
-        mpvCore?.dispose(preserveDisplayMode = true)
-        mpvCore = null
-        usingMpvFallback = false
-
-        val generation = sessionGeneration
-        mainHandler.post {
-          if (generation != sessionGeneration) return@post
-          val act = activity ?: return@post
-
-          try {
-            val core = createMpvCore(act)
-            core.delegate = MpvDelegate(core)
-            mpvCore = core
-
-            val initializationSettled = AtomicBoolean(false)
-            val timeout = Runnable {
-              if (!initializationSettled.compareAndSet(false, true)) return@Runnable
-              if (generation != sessionGeneration || mpvCore !== core) {
-                if (mpvCore === core) mpvCore = null
-                core.dispose(preserveDisplayMode = true)
-                return@Runnable
-              }
-              failActiveFallback(mediaGeneration, "Timed out initializing MPV fallback")
-            }
-            mainHandler.postDelayed(timeout, MPV_FALLBACK_INIT_TIMEOUT_MS)
-
-            try {
-              initializeMpvCore(core) onInitialized@{ success ->
-                if (!initializationSettled.compareAndSet(false, true)) return@onInitialized
-                mainHandler.removeCallbacks(timeout)
-                if (generation != sessionGeneration || mpvCore !== core) {
-                  if (mpvCore === core) mpvCore = null
-                  core.dispose(preserveDisplayMode = true)
-                  return@onInitialized
-                }
-                if (!success) {
-                  failActiveFallback(mediaGeneration, "Failed to initialize MPV fallback")
-                  return@onInitialized
-                }
-
-                usingMpvFallback = true
-                fallbackInProgress = false
-                fallbackMediaGeneration = null
-                backendSwitchPending = true
-                val request = pendingOpen?.also { pendingOpen = null } ?: fallbackRequest
-                if (request.mediaGeneration != this.mediaGeneration) {
-                  completeSupersededOpen(request)
-                  return@onInitialized
-                }
-                core.setPauseIntentForLoad(paused = !request.autoPlay)
-                prepareMpvFallback(core)
-                dispatchMpvOpen(request, core, act, generation)
-              }
-            } catch (e: Exception) {
-              if (initializationSettled.compareAndSet(false, true)) {
-                mainHandler.removeCallbacks(timeout)
-                failActiveFallback(mediaGeneration, "Failed to initialize MPV fallback", e)
-              }
-            }
-          } catch (e: Exception) {
-            failActiveFallback(mediaGeneration, "Failed to switch to MPV fallback", e)
-          }
-        }
-      } catch (e: Exception) {
-        failActiveFallback(mediaGeneration, "Failed to switch to MPV fallback", e)
-      }
-    }
-
-    return true
+    if (mediaGeneration != this.mediaGeneration) return true
+    Log.w(TAG, "Native playback failed; automatic MPV fallback disabled")
+    // ExoPlayerCore emits the original error once and clears the buffering state.
+    return false
   }
 }

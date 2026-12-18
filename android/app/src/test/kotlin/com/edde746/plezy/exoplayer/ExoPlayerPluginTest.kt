@@ -233,203 +233,78 @@ class ExoPlayerPluginTest {
   }
 
   @Test
-  fun openDuringFallbackDispatchesOnlyTheNewestMediaGeneration() {
+  fun nativeFormatFailureNeverCreatesMpvOrChangesBackends() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val exoCore = ExoPlayerCore(activity)
-    val loads = ConcurrentLinkedQueue<List<String>>()
-    val mpvCore = MpvPlayerCore(activity, true, { _, _ -> Unit }, recordingLoads(loads))
+    val native = ExoPlayerCore(activity)
     val plugin = ExoPlayerPlugin()
     val sink = RecordingEventSink()
     plugin.onListen(null, sink)
-    var initializeCallback: ((Boolean) -> Unit)? = null
     setField(plugin, "activity", activity)
-    setField(plugin, "playerCore", exoCore)
-    plugin.createMpvCore = { mpvCore }
-    plugin.initializeMpvCore = { _, callback -> initializeCallback = callback }
+    setField(plugin, "playerCore", native)
+    native.delegate = plugin
+    var creations = 0
+    plugin.createMpvCore = { creations++; error("Unexpected MPV creation") }
+    val fail = ExoPlayerCore::class.java.getDeclaredMethod(
+      "requestFormatFallback",
+      Int::class.javaPrimitiveType,
+      String::class.java,
+      Long::class.javaPrimitiveType,
+      Boolean::class.javaPrimitiveType,
+      String::class.java
+    ).apply { isAccessible = true }
 
-    assertTrue(
-      plugin.onFormatUnsupported(
-        mediaGeneration = 0,
-        uri = "https://example.test/failed.mkv",
-        headers = null,
-        positionMs = 1234L,
-        playWhenReady = true,
-        errorMessage = "unsupported"
-      )
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-    assertTrue(initializeCallback != null)
-
-    val superseded = RecordingResult()
-    val active = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-2.mkv", "autoPlay" to true)),
-      superseded
-    )
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-3.mkv", "autoPlay" to true)),
-      active
-    )
-
-    assertEquals(1, superseded.completionCount)
-    assertEquals("OPEN_SUPERSEDED", superseded.errorCode)
-    assertEquals(0, active.completionCount)
-    assertTrue(loads.isEmpty())
-
-    initializeCallback!!(true)
-    mpvCore.delegate?.onEvent("file-loaded", null)
-    awaitCompletion(active)
-
-    assertEquals(null, active.errorCode)
-    // mpv received exactly the newest open, with its play intent; neither the
-    // failed Exo URI nor the superseded episode was ever loaded.
-    assertEquals(listOf("https://example.test/episode-3.mkv"), loads.map { it[1] })
-    assertEquals("pause=no", loads.single()[4].split(",")[1])
-    assertEquals(listOf("backend-switched", "file-loaded"), sink.eventNames)
-
-    // The fallback owns subsequent opens: they reach mpv directly, without
-    // another backend switch.
-    val next = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-4.mkv", "autoPlay" to false)),
-      next
-    )
-    awaitCompletion(next)
-    assertEquals(null, next.errorCode)
-    assertEquals("https://example.test/episode-4.mkv", loads.last()[1])
-    assertEquals("pause=yes", loads.last()[4].split(",")[1])
-    assertEquals(listOf("backend-switched", "file-loaded"), sink.eventNames)
-
-    val disposeResult = RecordingResult()
-    plugin.onMethodCall(MethodCall("dispose", null), disposeResult)
-    awaitCompletion(disposeResult)
+    try {
+      // All decoder, video and buffering exhaustion sites converge on this method.
+      assertFalse(fail.invoke(native, 0, "https://example.test/video.mkv", 1234L, true, "native decoder failed") as Boolean)
+      assertFalse(fail.invoke(native, 0, "https://example.test/video.mkv", 1234L, true, "duplicate failure") as Boolean)
+      shadowOf(Looper.getMainLooper()).idle()
+      assertEquals(0, creations)
+      assertEquals(native, getField(plugin, "playerCore"))
+      assertNull(getField(plugin, "mpvCore"))
+      assertEquals(false, getField(plugin, "usingMpvFallback"))
+      assertEquals(false, getField(plugin, "fallbackInProgress"))
+      assertEquals(listOf("end-file"), sink.eventNames)
+      val terminal = sink.successValues.single() as Map<*, *>
+      val data = terminal["data"] as Map<*, *>
+      assertEquals("error", data["reason"])
+      assertEquals("native decoder failed", data["message"])
+      val type = RecordingResult()
+      plugin.onMethodCall(MethodCall("getPlayerType", null), type)
+      assertEquals("exoplayer", type.successValue)
+    } finally {
+      native.dispose()
+    }
   }
 
   @Test
-  fun repeatedInitializeDuringFallbackKeepsTheQueuedOpenOwnedByThatSession() {
-    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val exoCore = ExoPlayerCore(activity)
-    val mpvCore = MpvPlayerCore(activity, true) { _, _ -> Unit }
+  fun staleAndRepeatedFormatRequestsCannotSwitchBackend() {
     val plugin = ExoPlayerPlugin()
-    var initializeCallback: ((Boolean) -> Unit)? = null
-    setField(plugin, "activity", activity)
-    setField(plugin, "playerCore", exoCore)
-    plugin.createMpvCore = { mpvCore }
-    plugin.initializeMpvCore = { _, callback -> initializeCallback = callback }
-
-    assertTrue(
-      plugin.onFormatUnsupported(
-        mediaGeneration = 0,
-        uri = "https://example.test/failed.mkv",
-        headers = null,
-        positionMs = 0L,
-        playWhenReady = true,
-        errorMessage = "unsupported"
-      )
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-
-    val open = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-2.mkv", "autoPlay" to true)),
-      open
-    )
-    val repeatedInitialize = RecordingResult()
-    plugin.onMethodCall(MethodCall("initialize", emptyMap<String, Any?>()), repeatedInitialize)
-    awaitCompletion(repeatedInitialize)
-
-    assertEquals(true, repeatedInitialize.successValue)
-    assertEquals(0, open.completionCount)
-    assertTrue(getField(plugin, "pendingOpen") != null)
-    assertEquals(true, getField(plugin, "fallbackInProgress"))
-
-    initializeCallback!!(false)
-    awaitCompletion(open)
-    assertEquals("FALLBACK_FAILED", open.errorCode)
-  }
-
-  @Test
-  fun fallbackInitializationFailureTerminatesTheActiveQueuedOpenOnce() {
-    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val exoCore = ExoPlayerCore(activity)
-    val mpvCore = MpvPlayerCore(activity, true) { _, _ -> Unit }
-    val plugin = ExoPlayerPlugin()
-    val sink = RecordingEventSink()
-    plugin.onListen(null, sink)
-    var initializeCallback: ((Boolean) -> Unit)? = null
-    setField(plugin, "activity", activity)
-    setField(plugin, "playerCore", exoCore)
-    plugin.createMpvCore = { mpvCore }
-    plugin.initializeMpvCore = { _, callback -> initializeCallback = callback }
-
-    assertTrue(
-      plugin.onFormatUnsupported(
-        mediaGeneration = 0,
-        uri = "https://example.test/failed.mkv",
-        headers = null,
-        positionMs = 0L,
-        playWhenReady = true,
-        errorMessage = "unsupported"
-      )
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-
-    val active = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-2.mkv", "autoPlay" to true)),
-      active
-    )
-
-    initializeCallback!!(false)
-    awaitCompletion(active)
-    initializeCallback!!(false)
-    shadowOf(Looper.getMainLooper()).idle()
-
-    assertEquals(1, active.completionCount)
-    assertEquals("FALLBACK_FAILED", active.errorCode)
-    assertEquals(1, getField(plugin, "terminalEventGeneration"))
-    assertEquals(false, getField(plugin, "fallbackInProgress"))
+    setField(plugin, "mediaGeneration", 5)
+    for (generation in listOf(0, 4, 5, 5, 6)) {
+      for (play in listOf(false, true)) {
+        val handled = plugin.onFormatUnsupported(
+          generation, "https://example.test/video.mkv", null, 0L, play, "unsupported"
+        )
+        assertEquals(generation != 5, handled)
+      }
+    }
+    assertNull(getField(plugin, "mpvCore"))
     assertNull(getField(plugin, "pendingOpen"))
-    assertEquals(listOf("end-file"), sink.eventNames)
+    assertEquals(false, getField(plugin, "fallbackInProgress"))
   }
 
   @Test
-  fun fallbackInitializationTimeoutTerminatesTheActiveQueuedOpen() {
-    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val exoCore = ExoPlayerCore(activity)
-    val mpvCore = MpvPlayerCore(activity, true) { _, _ -> Unit }
+  fun manualDebugFallbackIsRejectedAndProductionFallbackFactoryCannotCreateMpv() {
     val plugin = ExoPlayerPlugin()
-    setField(plugin, "activity", activity)
-    setField(plugin, "playerCore", exoCore)
-    plugin.createMpvCore = { mpvCore }
-    plugin.initializeMpvCore = { _, _ -> Unit }
-
-    assertTrue(
-      plugin.onFormatUnsupported(
-        mediaGeneration = 0,
-        uri = "https://example.test/failed.mkv",
-        headers = null,
-        positionMs = 0L,
-        playWhenReady = true,
-        errorMessage = "unsupported"
-      )
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-
-    val active = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-2.mkv", "autoPlay" to true)),
-      active
-    )
-
-    shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
-    awaitCompletion(active)
-
-    assertEquals(1, active.completionCount)
-    assertEquals("FALLBACK_FAILED", active.errorCode)
-    assertEquals(1, getField(plugin, "terminalEventGeneration"))
-    assertEquals(false, getField(plugin, "fallbackInProgress"))
-    assertNull(getField(plugin, "pendingOpen"))
+    val result = RecordingResult()
+    plugin.onMethodCall(MethodCall("triggerFallback", null), result)
+    assertEquals("MPV_FALLBACK_DISABLED", result.errorCode)
+    assertEquals(1, result.completionCount)
+    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+    val failure = runCatching { plugin.createMpvCore(activity) }.exceptionOrNull()
+    assertTrue(failure is IllegalStateException)
+    assertNull(getField(plugin, "mpvCore"))
+    assertEquals(false, getField(plugin, "usingMpvFallback"))
   }
 
   @Test
@@ -510,50 +385,6 @@ class ExoPlayerPluginTest {
     plugin.onMethodCall(MethodCall("dispose", null), dispose)
     awaitCompletion(dispose)
     assertEquals("NOT_INITIALIZED", latest.errorCode)
-  }
-
-  @Test
-  fun fallbackLoadFailureReturnsAnErrorAndTerminatesTheActiveMedia() {
-    val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-    val exoCore = ExoPlayerCore(activity)
-    val mpvCore = MpvPlayerCore(activity, true) { _, _ -> Unit }
-    val plugin = ExoPlayerPlugin()
-    val sink = RecordingEventSink()
-    plugin.onListen(null, sink)
-    var initializeCallback: ((Boolean) -> Unit)? = null
-    setField(plugin, "activity", activity)
-    setField(plugin, "playerCore", exoCore)
-    plugin.createMpvCore = { mpvCore }
-    plugin.initializeMpvCore = { _, callback -> initializeCallback = callback }
-
-    assertTrue(
-      plugin.onFormatUnsupported(
-        mediaGeneration = 0,
-        uri = "https://example.test/failed.mkv",
-        headers = null,
-        positionMs = 0L,
-        playWhenReady = true,
-        errorMessage = "unsupported"
-      )
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-
-    val active = RecordingResult()
-    plugin.onMethodCall(
-      MethodCall("open", mapOf("uri" to "https://example.test/episode-2.mkv", "autoPlay" to true)),
-      active
-    )
-
-    mpvCore.dispose()
-    initializeCallback!!(true)
-    awaitCompletion(active)
-
-    assertEquals(1, active.completionCount)
-    assertEquals("OPEN_FAILED", active.errorCode)
-    assertEquals(1, getField(plugin, "terminalEventGeneration"))
-    assertEquals(false, getField(plugin, "usingMpvFallback"))
-    assertNull(getField(plugin, "inFlightOpen"))
-    assertEquals(listOf("end-file"), sink.eventNames)
   }
 
   @Test

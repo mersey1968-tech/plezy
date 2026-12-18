@@ -1,0 +1,99 @@
+name: B54 native-only regression gate
+on:
+  push:
+    branches: [reflite-b54-native-only]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Check out exact installed Shining source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mersey1968-tech/LITEPLAYER
+          ref: ee34e2e963773ca3408dad198279365f968fd69b
+          path: shining-source
+          persist-credentials: false
+      - name: Locate Android SDK and install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          echo "$SDK" >> /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          for version in 27.2.12479018 28.2.13676358; do
+            if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+              continue
+            fi
+            for attempt in 1 2 3; do
+              rm -rf "$SDK/ndk/$version"
+              if "$SDKMANAGER" --install "ndk;$version" && test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+                break
+              fi
+              if test "$attempt" = 3; then exit 1; fi
+              rm -rf "$SDK/.temp"
+              sleep 5
+            done
+          done
+      - name: Reconstruct exact Shining renderer and stage Android sources
+        run: python3 scripts/stage_shining_renderer.py
+      - name: Set independent cinematic test application identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess
+          old = b'com.rc0.media'
+          new = b'com.rc0.cinema'
+          paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
+          for raw in paths:
+              if not raw: continue
+              p = pathlib.Path(raw.decode())
+              p.write_bytes(p.read_bytes().replace(old,new))
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite Cinema'))
+          assert 'applicationId = "com.rc0.cinema"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          assert 'com.rc0.media.' not in manifest.read_text()
+          PY
+      - name: Resolve pinned dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+      - name: Candidate source analysis
+        run: flutter analyze --no-pub lib test
+      - name: Focused settings and output regression tests
+        id: focused_tests
+        continue-on-error: true
+        run: flutter test --reporter expanded test/services/settings_service_test.dart test/services/settings_export_service_test.dart test/screens/video_player/player_output_format_test.dart test/screens/video_player/frame_rate_matcher_test.dart
+      - name: Complete native JVM test suite
+        id: native_tests
+        continue-on-error: true
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
+      - name: Complete Flutter test suite
+        id: flutter_tests
+        continue-on-error: true
+        run: flutter test --reporter expanded
+      - name: Require successful test suites before packaging
+        shell: bash
+        run: |
+          test "${{ steps.focused_tests.outcome }}" = success
+          test "${{ steps.native_tests.outcome }}" = success
+          test "${{ steps.flutter_tests.outcome }}" = success
