@@ -52,6 +52,7 @@ import '../../services/settings_service.dart';
 import '../../services/shortcut_action.dart';
 import '../../services/video_volume_controller.dart';
 import '../../utils/codec_utils.dart';
+import '../../utils/formatters.dart';
 import '../../utils/orientation_helper.dart';
 import '../../utils/platform_detector.dart';
 import '../../utils/player_utils.dart';
