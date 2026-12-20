@@ -1,0 +1,41 @@
+name: Shining 4K sideband probe
+on:
+  push:
+    branches: [shield-sideband-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Compile, package, align and sign standalone APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd tools/shield-sideband-probe
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          PLATFORM="$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)"
+          TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -s "$PLATFORM"
+          mkdir -p classes dex dist
+          javac -source 8 -target 8 -classpath "$PLATFORM" -d classes $(find src -name '*.java')
+          "$TOOLS/d8" --lib "$PLATFORM" --min-api 29 --output dex $(find classes -name '*.class')
+          "$TOOLS/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -j unsigned.apk dex/classes.dex
+          "$TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/probe.jks" -storepass sideband-test -keypass sideband-test -alias probe -keyalg RSA -keysize 2048 -validity 1000 -dname "CN=Shining Standalone Probe"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/probe.jks" --ks-key-alias probe --ks-pass pass:sideband-test --key-pass pass:sideband-test --out dist/Shining-4K-Probe.apk aligned.apk
+          "$TOOLS/apksigner" verify --verbose dist/Shining-4K-Probe.apk
+          "$TOOLS/zipalign" -c -p 4 dist/Shining-4K-Probe.apk
+          "$TOOLS/aapt" dump badging dist/Shining-4K-Probe.apk
+          sha256sum dist/Shining-4K-Probe.apk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Shining-4K-Probe
+          path: tools/shield-sideband-probe/dist/Shining-4K-Probe.apk
+          if-no-files-found: error
