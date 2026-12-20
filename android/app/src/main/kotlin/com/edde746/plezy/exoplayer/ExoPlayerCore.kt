@@ -193,6 +193,7 @@ class ExoPlayerCore(private val activity: Activity) :
   private var videoZoomScale: Float = 1.0f
   private var assHandler: AssHandler? = null
   private var assSubtitleView: AssSubtitleSurfaceView? = null
+  @Volatile private var assPlaneEnabled = true
 
   // Touched from the codec metadata listener, the GL-thread overlay hook, and the main-thread
   // media-item-transition/dispose paths — keep visibility across threads.
@@ -1011,6 +1012,7 @@ class ExoPlayerCore(private val activity: Activity) :
       surfaceContainer?.let { container ->
         val assView = AssSubtitleSurfaceView(container.context, handler)
         assSubtitleView = assView
+        assPlaneEnabled = true
         // Pre-36 sublayer is already set by the view's own setZOrderMediaOverlay(true).
         FlutterOverlayHelper.applyCompositionOrder(assView, -1)
         val bitmapIndex = container.indexOfChild(bitmapSubtitleView)
@@ -1047,7 +1049,7 @@ class ExoPlayerCore(private val activity: Activity) :
         // time, so without this the overlay shows a frame ahead of the video. Done
         // as a content-time shift (not a present delay, which would freeze the
         // single-slot latest-wins pipeline by superseding every frame).
-        val assView = assSubtitleView
+        val assView = if (assPlaneEnabled) assSubtitleView else null
         val latencyFrames = assVideoLatencyFrames
         val fps = detectedFrameRate.takeIf { it > 1f } ?: currentVideoFormat?.frameRate?.takeIf { it > 1f } ?: 0f
         val videoLatencyUs = if (latencyFrames != 0 && fps > 1f) {
@@ -2850,6 +2852,22 @@ class ExoPlayerCore(private val activity: Activity) :
         (0 until group.length).any { isAssSubtitleFormat(group.getTrackFormat(it)) }
     }
     updateAssSubtitlesForTunneling(assSelected)
+    val selectedVideo = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+      ?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it) } }
+      ?: return
+    val keepAssPlane = UhdAssPlanePolicy.keepPlane(selectedVideo.width, selectedVideo.height, assSelected)
+    val view = assSubtitleView ?: return
+    if (assPlaneEnabled == keepAssPlane) return
+    assPlaneEnabled = keepAssPlane
+    if (!keepAssPlane) {
+      latencyCalibrator?.stop()
+      latencyCalibrator = null
+      view.setPreSwapProbe(null)
+    }
+    // Destroy the unused transparent EGL surface on UHD instead of submitting blank buffers.
+    // Lower-resolution playback and selected ASS subtitles retain the existing layer.
+    view.visibility = if (keepAssPlane) View.VISIBLE else View.GONE
+    emitLog("info", "uhd-plane", "ASS surface enabled=$keepAssPlane (${selectedVideo.width}x${selectedVideo.height})")
   }
 
   private fun applyTrackSelectorPolicy(
