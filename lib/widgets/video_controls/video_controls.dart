@@ -28,6 +28,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../mixins/listenable_bindings_mixin.dart';
 import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mpv/mpv.dart';
+import '../../mpv/player/platform/player_android.dart';
 import '../overlay_sheet.dart';
 import '../../focus/dpad_navigator.dart';
 import '../../focus/focus_navigation_intent.dart';
@@ -619,6 +620,9 @@ class PlexVideoControls extends StatefulWidget {
   /// Shared controller for player chrome visibility, auto-hide, and layout state.
   final PlayerChromeController chromeController;
 
+  /// Experiment is opt-in by the native TV route, never a user-facing setting.
+  final bool allowUhdIdleTexture;
+
   /// Optional shader service for MPV shader control
   final ShaderService? shaderService;
 
@@ -725,6 +729,7 @@ class PlexVideoControls extends StatefulWidget {
     this.playNextFocusNode,
     this.playbackPromptOpen = false,
     required this.chromeController,
+    this.allowUhdIdleTexture = false,
     this.shaderService,
     this.onShaderChanged,
     this.thumbnailDataBuilder,
@@ -752,6 +757,7 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   late bool _lastControlsVisible;
   late bool _controlsMounted;
   late bool _controlsOpaque;
+  bool? _lastUhdIdleRequest;
   bool _isLoadingExtras = false;
   // Item key the in-flight extras load belongs to, so a load for a swapped
   // item can start while a stale one is still in flight (and the stale
@@ -900,9 +906,23 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   final PipService _pipService = PipService();
   AppLifecycleListener? _edgeAdjustmentLifecycleListener;
 
+  void _syncUhdIdleTexture() {
+    final player = widget.player;
+    if (!Platform.isAndroid || !PlatformDetector.isTV() || player is! PlayerAndroid) return;
+    final idle = widget.allowUhdIdleTexture && !widget.isLive && !widget.isTranscoding &&
+        widget.player.state.playing && _hasRenderedFirstFrame && !_showControls && !_controlsMounted &&
+        !widget.chromeController.controlsPresented && widget.playNextFocusNode == null && !widget.playbackPromptOpen &&
+        !_isSkipMarkerButtonVisible && !_showDoubleTapFeedback && !_showSpeedIndicator && !_isScreenLocked &&
+        widget.toastController.current == null && !_pipService.isPipActive.value && !widget.isAmbientLightingEnabled;
+    if (_lastUhdIdleRequest == idle) return;
+    _lastUhdIdleRequest = idle;
+    unawaited(player.setUhdIdleUi(idle).then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.toastController.addListener(_syncUhdIdleTexture);
     _lastControlsVisible = widget.chromeController.controlsVisible;
     _controlsMounted = _lastControlsVisible;
     _controlsOpaque = _lastControlsVisible;
@@ -1040,6 +1060,13 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
   @override
   void didUpdateWidget(PlexVideoControls oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.toastController != widget.toastController) {
+      oldWidget.toastController.removeListener(_syncUhdIdleTexture);
+      widget.toastController.addListener(_syncUhdIdleTexture);
+    }
+    if (oldWidget.player != widget.player || oldWidget.metadata.globalKey != widget.metadata.globalKey) {
+      _lastUhdIdleRequest = null;
+    }
     if (oldWidget.player != widget.player) {
       ++_subtitleVisibilityWriteGeneration;
       // Otherwise the accumulator keeps listening to the retired player and
@@ -1088,6 +1115,11 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
 
   @override
   void dispose() {
+    widget.toastController.removeListener(_syncUhdIdleTexture);
+    final player = widget.player;
+    if (Platform.isAndroid && PlatformDetector.isTV() && player is PlayerAndroid) {
+      unawaited(player.setUhdIdleUi(false).then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+    }
     ++_subtitleVisibilityWriteGeneration;
     _feedbackTimer?.cancel();
     _feedbackHideTimer?.cancel();
@@ -1185,6 +1217,9 @@ class _PlexVideoControlsState extends State<PlexVideoControls>
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid && PlatformDetector.isTV()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _syncUhdIdleTexture(); });
+    }
     final isMobile = PlatformDetector.isMobile(context) && !PlatformDetector.isTV();
     // Auto-hide only fades the performance card out; the same flag also has to
     // stop its 500 ms native stats poll, which would otherwise keep running

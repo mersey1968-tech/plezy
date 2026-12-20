@@ -330,6 +330,9 @@ extension _VideoPlayerBuildMethods on VideoPlayerScreenState {
                         playNextFocusNode: _episode.showPlayNextDialog ? _playNextConfirmFocusNode : null,
                         playbackPromptOpen: _showStillWatchingPrompt,
                         chromeController: _chromeController,
+                        allowUhdIdleTexture: _wtAdapter == null &&
+                            (ModalRoute.of(context)?.isCurrent ?? false) && !_isExiting.value &&
+                            _playbackFailureMessage == null,
                         shaderService: _shaderService,
                         // ignore: no-empty-block - state update triggers rebuild to reflect shader change
                         onShaderChanged: () => _setPlayerState(() {}),

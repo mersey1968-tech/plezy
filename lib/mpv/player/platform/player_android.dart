@@ -34,6 +34,11 @@ class PlayerAndroid extends PlayerBase {
 
   bool get usingMpvFallback => _usingMpvFallback;
 
+  Future<bool> setUhdIdleUi(bool idle) async {
+    if (disposed || !initialized || usingMpvFallback) return false;
+    return await invoke<bool>('setUhdIdleUi', {'idle': idle}) ?? false;
+  }
+
   Future<bool> setShiningProfileLive(int profile) async {
     if (disposed || !initialized || usingMpvFallback) return false;
     return await invoke<bool>('setShiningProfileLive', {'profile': profile}) ?? false;

@@ -129,6 +129,33 @@ class PlezyActivity : FlutterActivity() {
   private var lastConfig: Configuration? = null
   private var originalWindowBrightness: Float? = null
   private var flutterTextureView: FlutterTextureView? = null
+  private var uhdTextureHidden = false
+  private val restoreUhdTexture = Runnable { setUhdFlutterTextureHidden(false) }
+
+  /** Fail-open, short-lived visual isolation experiment. Never detach Flutter or its input view. */
+  internal fun setUhdFlutterTextureHidden(hidden: Boolean): Boolean {
+    val view = flutterTextureView ?: return false
+    if (!hidden) {
+      view.removeCallbacks(restoreUhdTexture)
+      if (uhdTextureHidden) {
+        uhdTextureHidden = false
+        view.alpha = 1f
+        view.invalidate()
+        Log.i(TAG, "Restored Flutter texture after UHD idle test")
+      }
+      return false
+    }
+    if (!Build.MANUFACTURER.equals("NVIDIA", ignoreCase = true) || !isAndroidTvDevice() ||
+        !activityStarted || !hasWindowFocus() || !view.isAvailable) return false
+    if (!uhdTextureHidden) {
+      uhdTextureHidden = true
+      view.alpha = 0f
+      view.postDelayed(restoreUhdTexture, 30_000L)
+      Log.i(TAG, "UHD idle Flutter texture excluded from window drawing (30s safety limit)")
+    }
+    return true
+  }
+
   private var flutterSurfaceReconnectPending = false
   private var activityStarted = false
   private val externalPlayerChannel = ExternalPlayerChannel(this)
@@ -601,6 +628,8 @@ class PlezyActivity : FlutterActivity() {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    // Do not consume the key: reveal graphics before the original Flutter input dispatch.
+    if (event.action == KeyEvent.ACTION_DOWN) setUhdFlutterTextureHidden(false)
     if (isDpadKeyCode(event.keyCode)) {
       logTextInputDiag { "activity.dispatchKeyEvent before ${describeKeyEvent(event)} ${describeImeState()}" }
     }
@@ -724,6 +753,7 @@ class PlezyActivity : FlutterActivity() {
   }
 
   override fun onFlutterTextureViewCreated(flutterTextureView: FlutterTextureView) {
+    setUhdFlutterTextureHidden(false)
     this.flutterTextureView = flutterTextureView
     val original = flutterTextureView.surfaceTextureListener ?: return
     flutterTextureView.surfaceTextureListener =
@@ -742,7 +772,18 @@ class PlezyActivity : FlutterActivity() {
       }
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    if (!hasFocus) setUhdFlutterTextureHidden(false)
+    super.onWindowFocusChanged(hasFocus)
+  }
+
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+    if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) setUhdFlutterTextureHidden(false)
+    return super.dispatchTouchEvent(event)
+  }
+
   override fun onStop() {
+    setUhdFlutterTextureHidden(false)
     activityStarted = false
     if (isAndroidTvDevice()) flutterSurfaceReconnectPending = true
     appIconChannel.onStop()

@@ -1,7 +1,7 @@
-name: B54 Clean ARM64 build
+name: B54 UHD idle Flutter texture test
 on:
   push:
-    branches: [reflite-larger-gui-refined, reflite-cinematic-library, reflite-b54-aligned, reflite-b54-clean-only]
+    branches: [reflite-b54-uhd-idle-texture]
   workflow_dispatch:
 permissions:
   contents: read
@@ -83,15 +83,15 @@ jobs:
           python3 - <<'PY'
           import pathlib, subprocess
           old = b'com.rc0.media'
-          new = b'com.rc0.cinema'
+          new = b'com.rc0.uhdidle'
           paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
           for raw in paths:
               if not raw: continue
               p = pathlib.Path(raw.decode())
               p.write_bytes(p.read_bytes().replace(old,new))
           manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite Cinema'))
-          assert 'applicationId = "com.rc0.cinema"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Reflite UHD Idle Test'))
+          assert 'applicationId = "com.rc0.uhdidle"' in pathlib.Path('android/app/build.gradle.kts').read_text()
           assert 'com.rc0.media.' not in manifest.read_text()
           PY
       - name: Resolve pinned dependencies
@@ -100,6 +100,11 @@ jobs:
         run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
       - name: Test Fanart artwork selection
         run: flutter test test/services/cinema_fanart_test.dart
+      - name: Verify controller and native UHD policy
+        run: |
+          flutter test test/widgets/video_controls_quiescence_test.dart test/widgets/video_controls_select_key_test.dart test/widgets/video_controls_transient_feedback_test.dart
+          cd android
+          ./gradlew :app:testDebugUnitTest --tests 'com.edde746.plezy.exoplayer.UhdIdleTexturePolicyTest'
       - name: Build ARM64 release-mode test APK
         run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
       # Staging APK uses the runner key only. Re-sign locally with the private
@@ -115,18 +120,18 @@ jobs:
           # for staging only; the permanent private key never enters GitHub.
           "$TOOLS/zipalign" -P 16 -f -v 4 "$INPUT" "$RUNNER_TEMP/reflite-aligned.apk"
           keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/reflite-staging.p12" -storepass staging-only -keypass staging-only -alias staging -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Reflite CI staging"
-          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/B54-Clean.apk "$RUNNER_TEMP/reflite-aligned.apk"
-          "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Clean.apk
-          "$TOOLS/apksigner" verify --verbose dist/B54-Clean.apk
-          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Clean.apk | tee /tmp/reflite-apk.txt
-          grep -F "package: name='com.rc0.cinema' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/B54-UHD-Idle-Test.apk "$RUNNER_TEMP/reflite-aligned.apk"
+          "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-UHD-Idle-Test.apk
+          "$TOOLS/apksigner" verify --verbose dist/B54-UHD-Idle-Test.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-UHD-Idle-Test.apk | tee /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.uhdidle' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
           grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
-          unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
-          unzip -Z1 dist/B54-Clean.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
-          unzip -Z1 dist/B54-Clean.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          unzip -Z1 dist/B54-UHD-Idle-Test.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/B54-UHD-Idle-Test.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/B54-UHD-Idle-Test.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
           python3 - <<'PY'
           import zipfile, struct
-          with zipfile.ZipFile("dist/B54-Clean.apk") as z:
+          with zipfile.ZipFile("dist/B54-UHD-Idle-Test.apk") as z:
               for name in ("libreflite_timing.so", "libshining_gpu.so"):
                   data = z.read("lib/arm64-v8a/" + name)
                   assert data[:6] == b"\x7fELF\x02\x01", name
@@ -141,9 +146,9 @@ jobs:
                   assert loads, name
                   print("Packaged", name, "PT_LOAD alignments:", ", ".join(loads))
           PY
-          sha256sum dist/B54-Clean.apk
+          sha256sum dist/B54-UHD-Idle-Test.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: B54-Clean-ARM64-staging
-          path: dist/B54-Clean.apk
+          name: B54-UHD-Idle-Test-ARM64-staging
+          path: dist/B54-UHD-Idle-Test.apk
           if-no-files-found: error

@@ -245,6 +245,10 @@ class ExoPlayerPlugin :
         playerCore?.configureShining(call.argument<Number>("profile")?.toInt() ?: 4, call.argument<Boolean>("hdr") ?: true)
         result.success(null)
       }
+      "setUhdIdleUi" -> runOnMain {
+        val idle = call.argument<Boolean>("idle") ?: false
+        result.success(if (usingMpvFallback) false else playerCore?.setUhdIdleUi(idle) ?: false)
+      }
       "open" -> handleOpen(call, result)
       "play" -> handlePlay(result)
       "pause" -> handlePause(result)

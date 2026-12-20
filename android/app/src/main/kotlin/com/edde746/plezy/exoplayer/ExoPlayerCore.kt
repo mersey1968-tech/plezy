@@ -72,6 +72,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import com.edde746.mpv.MediaCodecQuery
 import com.edde746.plezy.AndroidRuntimeDiagnostics
+import com.edde746.plezy.PlezyActivity
 import com.edde746.plezy.libass.media.AssHandler
 import com.edde746.plezy.libass.media.parser.AssSubtitleParserFactory
 import com.edde746.plezy.libass.media.widget.AssSubtitleSurfaceView
@@ -1327,7 +1328,24 @@ class ExoPlayerCore(private val activity: Activity) :
     }
   }
 
+  /** Only the native, already-playing UHD decoder may request a transparent UI texture. */
+  fun setUhdIdleUi(idle: Boolean): Boolean {
+    val host = activity as? PlezyActivity ?: return false
+    val format = currentVideoFormat
+    val player = exoPlayer
+    val eligible = UhdIdleTexturePolicy.mayHide(
+      idle = idle,
+      width = format?.width ?: 0,
+      height = format?.height ?: 0,
+      nativePlaying = !disposing && currentVisible && !currentMediaIsLive &&
+        !activity.isInPictureInPictureMode && shiningView == null && hasRenderedVideoFrameForMedia &&
+        player != null && player.isPlaying && player.playbackState == Player.STATE_READY
+    )
+    return host.setUhdFlutterTextureHidden(eligible)
+  }
+
   private fun handleIsPlayingChanged(isPlaying: Boolean) {
+    if (!isPlaying) setUhdIdleUi(false)
     Log.d(TAG, "onIsPlayingChanged: $isPlaying")
     // A pause/resume can occur entirely between watchdog polls while the
     // looper is stalled. Reset here so paused wall time can never make the
@@ -1339,6 +1357,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private fun handlePlaybackStateChanged(state: Int) {
+    if (state != Player.STATE_READY) setUhdIdleUi(false)
     val stateStr = when (state) {
       Player.STATE_IDLE -> "idle"
       Player.STATE_BUFFERING -> "buffering"
@@ -1435,6 +1454,7 @@ class ExoPlayerCore(private val activity: Activity) :
     if (videoGroup != null) {
       val vf = videoGroup.mediaTrackGroup.getFormat(0)
       currentVideoFormat = vf
+      if (vf.width <= 0 || vf.height <= 0 || (vf.width < 3840 && vf.height < 2160)) setUhdIdleUi(false)
       val hdr = vf.colorInfo?.let { ci ->
         val transfer = ci.colorTransfer
         if (transfer != null && transfer != 0) " HDR(transfer=$transfer)" else ""
@@ -1444,6 +1464,7 @@ class ExoPlayerCore(private val activity: Activity) :
       logDolbyVisionPlaybackPathIfNeeded()
     } else {
       currentVideoFormat = null
+      setUhdIdleUi(false)
     }
     if (shiningReusePending && currentVideoFormat != null) {
       shiningReusePending = false
@@ -1492,6 +1513,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   private fun handlePlayerError(error: PlaybackException, mediaGeneration: Int) {
+    setUhdIdleUi(false)
     // Log full exception chain unminified — R8 mangles simpleName but not toString/message
     val causeChain = buildString {
       var t: Throwable? = error.cause
@@ -3615,6 +3637,7 @@ class ExoPlayerCore(private val activity: Activity) :
     contentFrameRate: Float = -1f
   ) {
     if (!isInitialized) return
+    setUhdIdleUi(false)
 
     stopFrameWatchdog()
     cancelDecoderHangCheck()
@@ -4029,6 +4052,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun stop() {
+    setUhdIdleUi(false)
     detachShining()
     shiningStableSince = 0L
     stopFrameWatchdog()
@@ -4041,6 +4065,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun seekTo(positionMs: Long) {
+    setUhdIdleUi(false)
     val player = exoPlayer ?: return
     val durationMs = player.duration
     val clampedPositionMs = if (!currentMediaIsLive && durationMs != C.TIME_UNSET && durationMs > 0L) {
@@ -4215,6 +4240,7 @@ class ExoPlayerCore(private val activity: Activity) :
     currentVisible = visible
     activity.runOnUiThread {
       if (disposing) return@runOnUiThread
+      if (!visible) setUhdIdleUi(false)
       surfaceContainer?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
       // Subtitle views are inside surfaceContainer, so they inherit visibility.
       Log.d(TAG, "setVisible($visible)")
@@ -4320,6 +4346,7 @@ class ExoPlayerCore(private val activity: Activity) :
     if (disposing) return
     activity.runOnUiThread {
       if (disposing) return@runOnUiThread
+      setUhdIdleUi(false)
       // Force recalculation of surface size based on new container dimensions
       // Use a slight delay to allow the window to resize first
       handler.postDelayed({
@@ -4577,6 +4604,7 @@ class ExoPlayerCore(private val activity: Activity) :
 
   fun dispose() {
     if (disposing) return
+    setUhdIdleUi(false)
     disposing = true
     check(Looper.myLooper() == Looper.getMainLooper())
     Log.d(TAG, "Disposing")

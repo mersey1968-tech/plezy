@@ -68,6 +68,7 @@ extension _PlexVideoControlsVisibilityMethods on _PlexVideoControlsState {
   void _listenToPlayingState() {
     _playingSubscription = widget.player.streams.playing.listen((isPlaying) {
       widget.chromeController.setPlaying(isPlaying);
+      _syncUhdIdleTexture();
     });
   }
 
@@ -285,6 +286,7 @@ extension _PlexVideoControlsVisibilityMethods on _PlexVideoControlsState {
     final visibilityChanged = controlsVisible != _lastControlsVisible;
     final focusPlayPause = widget.chromeController.takePlayPauseFocus();
     _lastControlsVisible = controlsVisible;
+    if (controlsVisible) _syncUhdIdleTexture();
 
     if (visibilityChanged && !controlsVisible) {
       _desktopControlsKey.currentState?.hideContentStrip();
