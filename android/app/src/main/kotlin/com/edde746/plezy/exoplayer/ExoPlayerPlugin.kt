@@ -407,6 +407,7 @@ class ExoPlayerPlugin :
     val hasStartPosition = call.argument<Boolean>("hasStartPosition") ?: (startPositionMs > 0L)
     val autoPlay = call.argument<Boolean>("autoPlay") ?: true
     val isLive = call.argument<Boolean>("isLive") ?: false
+    val nativeUhdTest = call.argument<Boolean>("nativeUhdTest") == true && !isLive
     val externalSubtitles = call.argument<List<Map<String, Any?>>>("externalSubtitles")
     // Server-reported frame rate for this item; -1 when the metadata did not carry one.
     val contentFrameRate = call.argument<Number>("contentFrameRate")?.toFloat() ?: -1f
@@ -491,7 +492,8 @@ class ExoPlayerPlugin :
         mediaGeneration = request.mediaGeneration,
         isLive = isLive,
         externalSubtitleList = request.externalSubtitles,
-        contentFrameRate = request.contentFrameRate
+        contentFrameRate = request.contentFrameRate,
+        nativeUhdTest = nativeUhdTest
       )
       request.success()
     }

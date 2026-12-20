@@ -26,6 +26,7 @@ class PlayerAndroid extends PlayerBase {
   /// Rides on `open` rather than a standalone call because it is per-item and
   /// must be known before the native side settles tunneling for that item.
   double? _contentFrameRate;
+  bool _nativeUhdTest = false;
 
   /// The native plugin switched from ExoPlayer to its mpv fallback for this
   /// session. Sticky for the instance lifetime, mirroring the native flag
@@ -217,6 +218,7 @@ class PlayerAndroid extends PlayerBase {
         'hasStartPosition': hasStartPosition,
         'autoPlay': play,
         'isLive': isLive,
+        'nativeUhdTest': _nativeUhdTest && !isLive,
         if (_contentFrameRate != null) 'contentFrameRate': _contentFrameRate,
         if (externalSubtitles != null && externalSubtitles.isNotEmpty)
           'externalSubtitles': externalSubtitles
@@ -331,6 +333,9 @@ class PlayerAndroid extends PlayerBase {
         break;
       case 'tunneled-playback':
         _tunnelingEnabled = value != 'no';
+        break;
+      case 'native-uhd-test':
+        _nativeUhdTest = value == 'yes';
         break;
       case 'content-frame-rate':
         final fps = double.tryParse(value);

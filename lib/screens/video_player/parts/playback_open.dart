@@ -1073,6 +1073,12 @@ extension _VideoPlayerOpenMethods on VideoPlayerScreenState {
     void Function(bool available)? onMediaAvailabilityChanged,
   }) async {
     final displayCriteria = result.mediaInfo?.displayCriteria;
+    // This independent test build routes known UHD direct-play items only.
+    // Unknown dimensions, transcodes and HD keep the established B54 path.
+    if (currentPlayer is PlayerAndroid) {
+      final useNativeUhd = !result.isTranscoding && (displayCriteria?.width ?? 0) >= 3800;
+      await currentPlayer.setProperty('native-uhd-test', useNativeUhd ? 'yes' : 'no');
+    }
 
     final frameRatePlan = await _prepareFrameRateForOpen(
       currentPlayer: currentPlayer,

@@ -202,6 +202,12 @@ class ExoPlayerCore(private val activity: Activity) :
   private var overlayLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
   private var lastVideoSize: VideoSize? = null
   private var exoPlayer: ExoPlayer? = null
+  private var nativeUhdVideo: NativeUhdVideoTest? = null
+  private var nativeUhdEpoch = 0L
+  private var nativeUhdStats: Map<String, Any?> = emptyMap()
+  private var nativeUhdHdr = false
+  private var nativeUhdPaused = false
+  private var nativeUhdReady = false
   private var renderersFactory: PlezyRenderersFactory? = null
   private val subtitleDelayUs = AtomicLong(0L)
 
@@ -758,9 +764,9 @@ class ExoPlayerCore(private val activity: Activity) :
       audioFocusManager = AudioFocusManager(
         context = activity,
         handler = handler,
-        onPause = { if (isInitialized) exoPlayer?.pause() },
-        onResume = { if (isInitialized) exoPlayer?.play() },
-        isPaused = { exoPlayer?.isPlaying != true },
+        onPause = { if (isInitialized) { if (nativeUhdVideo != null) pause() else exoPlayer?.pause() } },
+        onResume = { if (isInitialized) { if (nativeUhdVideo != null) play() else exoPlayer?.play() } },
+        isPaused = { if (nativeUhdVideo != null) nativeUhdPaused else exoPlayer?.isPlaying != true },
         log = { emitLog("debug", "audio", it) }
       )
       frameRateManager = FrameRateManager(
@@ -1258,6 +1264,7 @@ class ExoPlayerCore(private val activity: Activity) :
   // Player.Listener
 
   override fun onCues(cueGroup: CueGroup) {
+    if (nativeUhdVideo != null) return
     // ASS subtitles are rendered by the libass overlay surface. This callback
     // handles non-ASS text cues plus bitmap image cues such as PGS/VOB.
     val incoming = cueGroup.cues
@@ -1410,6 +1417,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   override fun onTracksChanged(tracks: Tracks) {
+    if (nativeUhdVideo != null) return
     Log.d(TAG, "onTracksChanged")
     // Player.Listener does not identify the originating MediaItem. A queued
     // callback from the replaced item must not publish tracks for the new one;
@@ -1948,6 +1956,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+    if (nativeUhdVideo != null) return
     val mediaGeneration = mediaItem?.mediaId?.toIntOrNull() ?: return
     if (mediaGeneration != currentMediaGeneration) return
     Log.d(TAG, "onMediaItemTransition: ${mediaItem?.mediaId}, reason: $reason")
@@ -1963,6 +1972,7 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   override fun onVideoSizeChanged(videoSize: VideoSize) {
+    if (nativeUhdVideo != null) return
     Log.d(TAG, "Video size changed: ${videoSize.width}x${videoSize.height}, ratio: ${videoSize.pixelWidthHeightRatio}")
     lastVideoSize = videoSize
     updateSurfaceViewSize(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
@@ -3604,6 +3614,102 @@ class ExoPlayerCore(private val activity: Activity) :
 
   // Public API
 
+  private fun openNativeUhdVideo(
+    uri: String,
+    headers: Map<String, String>?,
+    startPositionMs: Long,
+    autoPlay: Boolean,
+    mediaGeneration: Int,
+    frameRate: Float
+  ) {
+    stopFrameWatchdog()
+    cancelDecoderHangCheck()
+    cancelResumeStallWatchdog()
+    cancelBufferingStallWatchdog()
+    stopPositionUpdates()
+    detachShining()
+    // Invalidate old Media3 item callbacks before releasing the old media.
+    currentMediaGeneration = mediaGeneration
+    terminalErrorGeneration = null
+    currentMediaUri = uri
+    currentHeaders = headers
+    currentMediaIsLive = false
+    currentVideoFormat = null
+    currentTunneledPlayback = false
+    nativeUhdHdr = false
+    nativeUhdReady = false
+    nativeUhdPaused = !autoPlay
+    nativeUhdStats = mapOf("playerType" to "native-uhd-test", "shiningStatus" to "Direct MediaCodec video-only test")
+    selectedAudioTrackId = null
+    selectedSubtitleTrackId = null
+    audioTrackGroupMap.clear()
+    subtitleTrackGroupMap.clear()
+    lastSubtitleCues = emptyList()
+    renderSubtitleCues(emptyList())
+    assSubtitleView?.visibility = View.INVISIBLE
+    resetPlaybackProgress(startPositionMs)
+    val view = surfaceView
+    if (view == null) {
+      emitPlaybackErrorOnce(mediaGeneration, "Native 4K test surface unavailable")
+      return
+    }
+    val epoch = nativeUhdEpoch
+    val engine = NativeUhdVideoTest(view.holder, uri, headers, startPositionMs, autoPlay,
+      object : NativeUhdVideoTest.Listener {
+        private fun current() = !disposing && nativeUhdEpoch == epoch && currentMediaGeneration == mediaGeneration
+        override fun prepared(width: Int, height: Int, durationMs: Long, codec: String, hdr: Boolean) {
+          if (!current()) return
+          nativeUhdHdr = hdr
+          lastVideoSize = VideoSize(width, height, 1f)
+          updateSurfaceViewSize(width, height, 1f)
+          nativeUhdStats = nativeUhdStats + mapOf(
+            "videoWidth" to width, "videoHeight" to height, "videoCodec" to "hevc",
+            "videoDecoderName" to codec, "videoDecoder" to codec, "hwdec" to codec, "fps" to frameRate,
+            "videoFps" to frameRate, "hdr" to hdr
+          )
+          if (durationMs > 0) {
+            lastDuration = durationMs
+            delegate?.onPropertyChange("duration", durationMs / 1000.0)
+          }
+          emitSeekable(durationMs > 0, force = true)
+          delegate?.onEvent("file-loaded", null)
+          emitLog("info", "native-uhd", "Hardware codec $codec, ${width}x${height}, HDR10 flag=$hdr; video only")
+        }
+        override fun frame(positionMs: Long, first: Boolean) {
+          if (!current()) return
+          lastPosition = positionMs
+          lastKnownGoodPositionMs = positionMs
+          delegate?.onPropertyChange("time-pos", positionMs / 1000.0)
+          if (first) {
+            nativeUhdReady = true
+            delegate?.onPropertyChange("paused-for-cache", false)
+            delegate?.onPropertyChange("pause", nativeUhdPaused)
+            delegate?.onEvent("playback-restart", null)
+          }
+        }
+        override fun ended(positionMs: Long) {
+          if (!current()) return
+          nativeUhdPaused = true
+          emitPlaybackEofOnce(mediaGeneration, positionMs)
+        }
+        override fun failed(reason: String) {
+          if (!current()) return
+          nativeUhdPaused = true
+          emitPlaybackErrorOnce(mediaGeneration, reason)
+        }
+      })
+    nativeUhdVideo = engine
+    exoPlayer?.stop()
+    exoPlayer?.clearMediaItems()
+    exoPlayer?.clearVideoSurface()
+    view.visibility = View.VISIBLE
+    setVisible(true)
+    emitSeekable(false, force = true)
+    delegate?.onPropertyChange("paused-for-cache", true)
+    delegate?.onPropertyChange("pause", !autoPlay)
+    engine.start()
+  }
+
   fun open(
     uri: String,
     headers: Map<String, String>?,
@@ -3612,9 +3718,34 @@ class ExoPlayerCore(private val activity: Activity) :
     mediaGeneration: Int,
     isLive: Boolean = false,
     externalSubtitleList: List<Map<String, Any?>>? = null,
-    contentFrameRate: Float = -1f
+    contentFrameRate: Float = -1f,
+    nativeUhdTest: Boolean = false
   ) {
     if (!isInitialized) return
+
+    val epoch = ++nativeUhdEpoch
+    val oldNative = nativeUhdVideo
+    if (oldNative != null) {
+      // Do not connect the same Surface to another codec until the previous
+      // decoder has released it. The epoch rejects replaced/stopped opens.
+      oldNative.close {
+        if (disposing || epoch != nativeUhdEpoch) return@close
+        nativeUhdVideo = null
+        nativeUhdReady = false
+        nativeUhdStats = emptyMap()
+        nativeUhdHdr = false
+        assSubtitleView?.visibility = View.VISIBLE
+        surfaceView?.let { exoPlayer?.setVideoSurfaceView(it) }
+        startPositionUpdates()
+        open(uri, headers, startPositionMs, autoPlay, mediaGeneration, isLive,
+          externalSubtitleList, contentFrameRate, nativeUhdTest)
+      }
+      return
+    }
+    if (nativeUhdTest && !isLive) {
+      openNativeUhdVideo(uri, headers, startPositionMs, autoPlay, mediaGeneration, contentFrameRate)
+      return
+    }
 
     stopFrameWatchdog()
     cancelDecoderHangCheck()
@@ -4019,16 +4150,36 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun play() {
+    nativeUhdVideo?.let {
+      nativeUhdPaused = false
+      it.setPaused(false)
+      delegate?.onPropertyChange("pause", false)
+      return
+    }
     pendingPlayWhenReady = null
     exoPlayer?.play()
   }
 
   fun pause() {
+    nativeUhdVideo?.let {
+      nativeUhdPaused = true
+      it.setPaused(true)
+      delegate?.onPropertyChange("pause", true)
+      return
+    }
     pendingPlayWhenReady = null
     exoPlayer?.pause()
   }
 
   fun stop() {
+    nativeUhdEpoch++
+    nativeUhdVideo?.let {
+      it.close(null)
+      nativeUhdPaused = true
+      emitSeekable(false, force = true)
+      setVisible(false)
+      return
+    }
     detachShining()
     shiningStableSince = 0L
     stopFrameWatchdog()
@@ -4041,6 +4192,10 @@ class ExoPlayerCore(private val activity: Activity) :
   }
 
   fun seekTo(positionMs: Long) {
+    nativeUhdVideo?.let {
+      it.seekTo(positionMs.coerceAtLeast(0L))
+      return
+    }
     val player = exoPlayer ?: return
     val durationMs = player.duration
     val clampedPositionMs = if (!currentMediaIsLive && durationMs != C.TIME_UNSET && durationMs > 0L) {
@@ -4380,7 +4535,7 @@ class ExoPlayerCore(private val activity: Activity) :
     // display into HDR signaling; defer the rate restore past the HDR exit
     // (see FrameRateManager.clearVideoFrameRate).
     val transfer = currentVideoFormat?.colorInfo?.colorTransfer
-    val hdrActive = (transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG) && displayHdrSupported
+    val hdrActive = (nativeUhdHdr || transfer == C.COLOR_TRANSFER_ST2084 || transfer == C.COLOR_TRANSFER_HLG) && displayHdrSupported
     frameRateManager?.clearVideoFrameRate(hdrActive = hdrActive)
   }
 
@@ -4401,6 +4556,12 @@ class ExoPlayerCore(private val activity: Activity) :
   // Stats
 
   fun getStats(): Map<String, Any?> {
+    if (nativeUhdVideo != null) return nativeUhdStats + mapOf(
+      "displayModeWidth" to activity.window.decorView.display?.mode?.physicalWidth,
+      "displayModeHeight" to activity.window.decorView.display?.mode?.physicalHeight,
+      "displayModeHz" to activity.window.decorView.display?.mode?.refreshRate,
+      "nativeUhdReady" to nativeUhdReady
+    )
     val player = exoPlayer ?: return emptyMap()
     val videoFormat = player.videoFormat
     val audioFormat = player.audioFormat
@@ -4580,6 +4741,9 @@ class ExoPlayerCore(private val activity: Activity) :
     disposing = true
     check(Looper.myLooper() == Looper.getMainLooper())
     Log.d(TAG, "Disposing")
+    nativeUhdEpoch++
+    nativeUhdVideo?.close(null)
+    nativeUhdVideo = null
 
     surfaceContainer?.let { container ->
       container.visibility = View.INVISIBLE
