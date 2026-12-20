@@ -4193,7 +4193,10 @@ class ExoPlayerCore(private val activity: Activity) :
 
   fun seekTo(positionMs: Long) {
     nativeUhdVideo?.let {
-      it.seekTo(positionMs.coerceAtLeast(0L))
+      val requested = if (lastDuration > 0L) positionMs.coerceIn(0L, lastDuration) else positionMs.coerceAtLeast(0L)
+      it.seekTo(requested)
+      lastPosition = requested
+      delegate?.onPropertyChange("time-pos", requested / 1000.0)
       return
     }
     val player = exoPlayer ?: return

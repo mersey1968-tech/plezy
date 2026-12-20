@@ -31,6 +31,8 @@ public final class NativeUhdVideoTest {
     private final Map<String,String> headers;
     private final Listener listener;
     private final AtomicLong seek = new AtomicLong(-1);
+    private final AtomicLong seekSerial = new AtomicLong();
+    private final AtomicLong lastSeekNs = new AtomicLong();
     private final ArrayList<Runnable> closeCallbacks = new ArrayList<>();
     private volatile boolean closed, paused;
     private boolean finished;
@@ -49,7 +51,19 @@ public final class NativeUhdVideoTest {
         worker.start();
     }
     public void setPaused(boolean value) { paused=value; }
-    public void seekTo(long positionMs) { seek.set(Math.max(0,positionMs)*1000); }
+    public void seekTo(long positionMs) {
+        lastSeekNs.set(System.nanoTime());
+        seekSerial.incrementAndGet();
+        seek.set(Math.max(0,positionMs)*1000);
+    }
+
+    /** Collapse a fast-forward burst rather than flushing the hardware per remote repeat. */
+    private long takeLatestSeek() throws InterruptedException {
+        final long deadline=System.nanoTime()+250_000_000L;
+        while(!closed && System.nanoTime()<deadline &&
+              System.nanoTime()-lastSeekNs.get()<80_000_000L) Thread.sleep(10);
+        return seek.getAndSet(-1);
+    }
     public synchronized void close(Runnable onClosed) {
         closed=true;
         if(onClosed!=null) {
@@ -113,14 +127,37 @@ public final class NativeUhdVideoTest {
             long basePts=Long.MIN_VALUE, baseNs=0, lastPos=target/1000, lastReportNs=0;
             boolean inputEnd=false,outputEnd=false,first=true,preview=true;
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-            while(!closed && !outputEnd && surface.isValid()){
-                long requested=seek.getAndSet(-1);
-                if(requested>=0){
-                    decoder.flush();
-                    extractor.seekTo(requested,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
-                    target=requested;inputEnd=false;outputEnd=false;basePts=Long.MIN_VALUE;
-                    preview=true;lastPos=requested/1000;
+            long activeSeekSerial=0;
+            while(!closed && surface.isValid()){
+                if(seek.get()>=0){
+                    long requested=takeLatestSeek();
+                    if(closed)break;
+                    if(requested>=0){
+                        // Reinitialize only the video decoder on seek. A repeated early flush can
+                        // leave vendor HEVC decoders without codec-specific data. Retain the same
+                        // Surface and HDMI mode; configure resubmits the original CSD.
+                        decoder.stop();
+                        decoder.release();
+                        decoder=null;
+                        // Absorb a newer request arriving during decoder teardown, if present.
+                        if(seek.get()>=0){
+                            long newer=takeLatestSeek();
+                            if(newer>=0)requested=newer;
+                        }
+                        if(closed)break;
+                        activeSeekSerial=seekSerial.get();
+                        extractor.seekTo(requested,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                        if(closed)break;
+                        decoder=MediaCodec.createByCodecName(codec);
+                        decoder.configure(format,surface,null,0);
+                        decoder.start();
+                        target=requested;inputEnd=false;outputEnd=false;basePts=Long.MIN_VALUE;
+                        first=true;preview=true;lastPos=requested/1000;lastReportNs=0;
+                        // If another jump arrived during network seek, don't feed obsolete frames.
+                        if(seek.get()>=0)continue;
+                    }
                 }
+                if(outputEnd)break;
                 if(paused && !preview){
                     basePts=Long.MIN_VALUE;
                     Thread.sleep(15);continue;
@@ -160,12 +197,17 @@ public final class NativeUhdVideoTest {
                     basePts=info.presentationTimeUs; baseNs=System.nanoTime();
                     presentationNs=baseNs;
                 }
-                decoder.releaseOutputBuffer(out,Math.max(presentationNs,System.nanoTime()));
+                // A seek preview should be visible immediately, while subsequent frames
+                // retain the movie's source timestamps and ordinary pacing.
+                decoder.releaseOutputBuffer(out,first?System.nanoTime():Math.max(presentationNs,System.nanoTime()));
                 lastPos=info.presentationTimeUs/1000;
                 long now=System.nanoTime();
                 if(first || preview || now-lastReportNs>=200_000_000L){
                     final long pos=lastPos; final boolean initial=first;
-                    post(()->listener.frame(pos,initial));
+                    final long serial=activeSeekSerial;
+                    post(()->{
+                        if(serial==seekSerial.get() && seek.get()<0)listener.frame(pos,initial);
+                    });
                     lastReportNs=now;
                 }
                 first=false;preview=false;
