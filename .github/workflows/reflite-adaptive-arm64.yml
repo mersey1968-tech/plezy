@@ -1,0 +1,151 @@
+name: B54 Adaptive ARM64 test
+on:
+  push:
+    branches: [reflite-b54-episode-adaptive-lab]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signing-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Collect official Android signing verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          TOOLS="$SDK/build-tools/36.1.0"
+          test -s "$TOOLS/lib/apksigner.jar"
+          mkdir -p signing-tools
+          cp "$TOOLS/lib/apksigner.jar" signing-tools/
+          cp "$TOOLS/zipalign" signing-tools/
+          sha256sum signing-tools/* > signing-tools/checksums.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Android-official-signing-tools
+          path: signing-tools/
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.47.1'
+          cache: true
+          pub-cache: false
+      - name: Check out exact installed Shining source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mersey1968-tech/LITEPLAYER
+          ref: ee34e2e963773ca3408dad198279365f968fd69b
+          path: shining-source
+          persist-credentials: false
+      - name: Locate Android SDK and install pinned NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          echo "$SDK" >> /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          for version in 27.2.12479018 28.2.13676358; do
+            if test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+              continue
+            fi
+            for attempt in 1 2 3; do
+              rm -rf "$SDK/ndk/$version"
+              if "$SDKMANAGER" --install "ndk;$version" && test -s "$SDK/ndk/$version/source.properties" && test -x "$SDK/ndk/$version/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+                break
+              fi
+              if test "$attempt" = 3; then exit 1; fi
+              rm -rf "$SDK/.temp"
+              sleep 5
+            done
+          done
+      - name: Reconstruct exact Shining renderer and stage Android sources
+        run: python3 scripts/stage_shining_renderer.py
+      - name: Stage experimental episode-adaptive filter
+        run: python3 scripts/stage_episode_adaptive.py
+      - name: Set independent adaptive test application identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess
+          old = b'com.rc0.media'
+          new = b'com.rc0.adaptive'
+          paths = subprocess.check_output(['git','grep','-Ilz','-F',old.decode(),'--','android','lib']).split(b'\0')
+          for raw in paths:
+              if not raw: continue
+              p = pathlib.Path(raw.decode())
+              p.write_bytes(p.read_bytes().replace(old,new))
+          manifest = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          manifest.write_text(manifest.read_text().replace('Reflite Media Internal','Shining Adaptive'))
+          assert 'applicationId = "com.rc0.adaptive"' in pathlib.Path('android/app/build.gradle.kts').read_text()
+          assert 'com.rc0.media.' not in manifest.read_text()
+          PY
+      - name: Resolve pinned dependencies
+        run: flutter pub get --enforce-lockfile --no-example
+      - name: Verify episode snapshot mapping
+        run: flutter test test/services/plex_mappers_test.dart --plain-name 'episode snapshot overrides inherited hub thumb without changing series poster'
+      - name: Test Fanart artwork selection
+        run: flutter test test/services/cinema_fanart_test.dart
+      - name: Build ARM64 release-mode test APK
+        run: flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number="$((2160 + GITHUB_RUN_NUMBER))"
+      # Staging APK uses the runner key only. Re-sign locally with the private
+      # permanent certificate before installation or distribution.
+      - name: Verify staging APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          TOOLS="$ANDROID_HOME/build-tools/36.1.0"
+          INPUT=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          # zipalign must precede APK v2/v3 signing. Use an ephemeral CI key
+          # for staging only; the permanent private key never enters GitHub.
+          "$TOOLS/zipalign" -P 16 -f -v 4 "$INPUT" "$RUNNER_TEMP/reflite-aligned.apk"
+          keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$RUNNER_TEMP/reflite-staging.p12" -storepass staging-only -keypass staging-only -alias staging -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Reflite CI staging"
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/reflite-staging.p12" --ks-key-alias staging --ks-pass pass:staging-only --key-pass pass:staging-only --out dist/B54-Adaptive-Test.apk "$RUNNER_TEMP/reflite-aligned.apk"
+          "$TOOLS/zipalign" -c -P 16 -v 4 dist/B54-Adaptive-Test.apk
+          "$TOOLS/apksigner" verify --verbose dist/B54-Adaptive-Test.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging dist/B54-Adaptive-Test.apk | tee /tmp/reflite-apk.txt
+          grep -F "package: name='com.rc0.adaptive' versionCode='$((4160 + GITHUB_RUN_NUMBER))'" /tmp/reflite-apk.txt
+          grep -F "'arm64-v8a'" /tmp/reflite-apk.txt
+          unzip -Z1 dist/B54-Adaptive-Test.apk | grep -F 'lib/arm64-v8a/libreflite_timing.so'
+          unzip -Z1 dist/B54-Adaptive-Test.apk | grep -F 'lib/arm64-v8a/libshining_gpu.so'
+          unzip -Z1 dist/B54-Adaptive-Test.apk | grep -F 'assets/reflite/FSRCNNX_x2_16-0-4-1.glsl'
+          python3 - <<'PY'
+          import zipfile, struct
+          with zipfile.ZipFile("dist/B54-Adaptive-Test.apk") as z:
+              for name in ("libreflite_timing.so", "libshining_gpu.so", "libepisode_adaptive.so"):
+                  data = z.read("lib/arm64-v8a/" + name)
+                  assert data[:6] == b"\x7fELF\x02\x01", name
+                  phoff = struct.unpack_from("<Q", data, 32)[0]
+                  entsize, count = struct.unpack_from("<HH", data, 54)
+                  loads = []
+                  for i in range(count):
+                      kind, flags, off, addr, phys, filesz, memsz, align = struct.unpack_from("<IIQQQQQQ", data, phoff + i * entsize)
+                      if kind == 1:
+                          assert align >= 16384 and (addr - off) % 16384 == 0, (name, hex(align))
+                          loads.append(hex(align))
+                  assert loads, name
+                  print("Packaged", name, "PT_LOAD alignments:", ", ".join(loads))
+          PY
+          sha256sum dist/B54-Adaptive-Test.apk
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: B54-Adaptive-Test-ARM64-staging
+          path: dist/B54-Adaptive-Test.apk
+          if-no-files-found: error
