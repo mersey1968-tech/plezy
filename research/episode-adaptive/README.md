@@ -1,0 +1,7 @@
+# B54 episode-adaptive experiment (not yet integrated)
+
+The native C++17 calibration module derives 9 orientation experts with 25 residual taps and 9 subpixel phases from exactly 20 source luma frames. It does not bundle source-video frames or trained coefficients. The CLI reads 20 concatenated 8-bit luma planes from stdin and writes 2025 native-endian float32 coefficients to stdout.
+
+Host test: `g++ -O3 -std=c++17 -DSHINING_CALIBRATION_CLI episode_bank.cpp -o episode_bank`. Tested using four geographically separated (in time) five-frame groups from a user-provided episode, with dimensions 720x405. Calibration 0.89 s on the test host; acquisition separate. On six held-out six-frame clips further degraded from that source, mean PSNR gain versus bounded Lanczos was 0.345 dB (downsample only) and 0.339 dB (simulated blur/noise). This is a reconstruction proxy, not evidence of restored missing master detail or a Shield benchmark.
+
+Remaining integration: use a background, cancellable decoder/analyzer with four well-separated frame groups; identify profiles by exact media version; keep only completed immutable profiles; retain original playback if unavailable. Upload phase coefficients to GLES and verify a single-frame, bounded luma residual at the appropriate pre-HDR stage. Compare the GLES result to the Python reference and verify native 4K, passthrough audio, AFR, and frame pacing before producing an independently installable test APK. No renderer, playback, release signing, workflow, or baseline files are changed by this research-only commit.
